@@ -667,7 +667,7 @@ function renderDebriefScreen() {
 
   const repEl = document.getElementById('db-rep');
   repEl.textContent = state.reputation;
-  repEl.className   = 'final-stat-value rep-bar-' + getRepTier(state.reputation);
+  repEl.className   = 'final-stat-value rep-text-' + getRepTier(state.reputation);
 
   setText('db-defects',  state.defectiveShipments + ' / ' + TOTAL_ROUNDS);
   setText('db-lawsuits', state.lawsuits);

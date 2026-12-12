@@ -502,6 +502,11 @@ p {
 .rep-bar-medium { background: var(--accent); }
 .rep-bar-low    { background: var(--danger); }
 
+/* The final reputation is a number, so its tier colours the text. */
+.rep-text-high   { color: var(--success); }
+.rep-text-medium { color: var(--accent); }
+.rep-text-low    { color: var(--danger); }
+
 /* ── Lawsuit box ─────────────────────────────────────────── */
 
 .lawsuit-box {
