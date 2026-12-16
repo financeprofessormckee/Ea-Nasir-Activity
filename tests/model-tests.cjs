@@ -116,4 +116,77 @@ for (const market of ['weak', 'strong']) {
   }
 }
 
+// Each defect costs base drop x market speed x the current tier's complaint
+// multiplier, rounded; a good shipment gains base gain x speed. Both clamp to 0-100.
+// Weak: 16 x 2 x (0.8, 1.0, 1.6) = 25.6, 32, 51.2; gain 4 x 2 = 8.
+// Strong: 8 x 0.5 x (0.9, 1.0, 1.2) = 3.6, 4, 4.8; gain 3 x 0.5 = 1.5.
+for (const [market, rep, drop, after] of [
+  ['weak', 90, -26, 64], ['weak', 60, -32, 28], ['weak', 30, -51, 0],
+  ['strong', 90, -4, 86], ['strong', 60, -4, 56], ['strong', 30, -5, 25],
+]) {
+  start(market).reputation = rep;
+  const record = ship('none', 0, 0, 0.999, 0);
+  equal([record.isDefective, record.lawsuitFiled, record.repChange, record.repAfter],
+    [true, false, drop, after], market + ' defect drop at reputation ' + rep);
+}
+for (const [market, rep, gain, after] of [
+  ['weak', 70, 8, 78], ['weak', 95, 8, 100], ['strong', 70, 2, 72], ['strong', 99, 2, 100],
+]) {
+  start(market).reputation = rep;
+  const record = ship('strict', 0.9, 0, 0, 0);
+  equal([record.repChange, record.repAfter], [gain, after],
+    market + ' good shipment gain at reputation ' + rep);
+}
+
+// Debrief classification and key lesson. Each plan entry is [QA, defective];
+// defects draw the lowest refund and no lawsuit.
+function play(market, plan, personality) {
+  const state = start(market);
+  state.personalityType = personality || null;
+  plan.forEach(([qa, defective], i) => {
+    if (i > 0) game.nextRound();
+    ship(qa, defective ? 0 : 0.9, 0, 0.999, 0);
+  });
+  const cls = game.classifyRevealedStrategy();
+  const lesson = game.selectKeyLesson(cls, game.computeStrategyComparison());
+  return [[cls.counts.none, cls.counts.basic, cls.counts.strict], cls.dominant,
+    cls.cautionIndex, cls.adaptive, cls.isStatic, cls.exAnteOptimal,
+    Boolean(cls.statedRevealedGap), lesson];
+}
+const rounds = (qa, n, defective = false) => Array.from({ length: n }, () => [qa, defective]);
+
+for (const [label, market, plan, personality, expected] of [
+  // Caution index is the mean of none = 0, basic = 1, strict = 2.
+  ['Ten clean No QA rounds in the bazaar', 'weak', rounds('none', 10), null,
+    [[10, 0, 0], 'none', 0, false, true, false, false, 'luckyWeak']],
+  // 70 - 32 = 38 after round 1 counts as a collapse even after recovering.
+  ['An early dip below 40 in the bazaar', 'weak', [['none', true], ...rounds('none', 9)], null,
+    [[10, 0, 0], 'none', 0, false, true, false, false, 'deathSpiral']],
+  // Raising QA without a prior defect is not adaptive; 4 of 10 is under half.
+  ['Four-three-three split', 'weak',
+    [...rounds('none', 4), ...rounds('basic', 3), ...rounds('strict', 3)], 'maximizer',
+    [[4, 3, 3], 'mixed', 0.9, false, false, false, false, 'wrongRegime']],
+  ['Raising QA right after a defect', 'weak', [['none', true], ...rounds('basic', 9)], null,
+    [[1, 9, 0], 'basic', 0.9, true, false, true, false, 'bayesian']],
+  // The raise to Strict comes after a clean round, so it is not adaptive.
+  ['Raising QA only after a clean round', 'strong',
+    [['basic', true], ['basic', false], ...rounds('strict', 8)], null,
+    [[0, 2, 8], 'strict', 1.8, false, false, false, false, 'overInsurance']],
+  // A caution index of exactly 1.3 is not high caution.
+  ['Minimizer who mostly chose Basic', 'weak',
+    [...rounds('basic', 7), ...rounds('strict', 3)], 'minimizer',
+    [[0, 7, 3], 'basic', 1.3, false, false, true, true, 'statedVsRevealed']],
+  ['Builder who mostly chose Basic', 'weak',
+    [...rounds('basic', 7), ...rounds('strict', 3)], 'builder',
+    [[0, 7, 3], 'basic', 1.3, false, false, true, false, 'internalized']],
+  ['Ten Basic rounds in the bazaar', 'weak', rounds('basic', 10), 'minimizer',
+    [[0, 10, 0], 'basic', 1, false, true, true, true, 'staticStrategy']],
+  ['Ten Strict rounds in the bazaar', 'weak', rounds('strict', 10), null,
+    [[0, 0, 10], 'strict', 2, false, true, false, false, 'reputationAsCapital']],
+  ['Ten clean No QA rounds in court', 'strong', rounds('none', 10), null,
+    [[10, 0, 0], 'none', 0, false, true, false, false, 'luckyBinary']],
+]) {
+  equal(play(market, plan, personality), expected, label);
+}
+
 console.log(checks + ' model checks passed');
