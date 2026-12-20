@@ -46,7 +46,7 @@
       <p class="intro-text">
         You are a copper merchant. Over <strong>10 trading rounds</strong>, you will ship
         copper ingots to buyers and decide how carefully to inspect each shipment.
-        Defective copper means refunds, reputation damage — and sometimes worse.
+        Defective copper can cost you a refund, damage your reputation, and sometimes trigger an additional penalty.
         <br><br>
         Will short-term corner-cutting actually pay off?
       </p>
@@ -56,27 +56,25 @@
         <div class="two-col" id="institution-selector" role="radiogroup" aria-label="Choose your market">
           <div class="option-card selected" data-value="weak"
                role="radio" aria-checked="true" tabindex="0"
-               aria-label="Ancient Bazaar. Weak institutions. Your reputation is your only contract — word of bad copper spreads fast."
+               aria-labelledby="bazaar-title bazaar-description"
                onclick="selectOption('institution-selector','weak')">
             <div class="option-icon" aria-hidden="true">🏺</div>
-            <div class="option-title">Ancient Bazaar</div>
-            <div class="option-body">Weak institutions. Your reputation is your only
-              contract — word of bad copper spreads fast.</div>
+            <div class="option-title" id="bazaar-title">Ancient Bazaar</div>
+            <div class="option-body" id="bazaar-description">Word of bad copper spreads fast. Reputation does most of the enforcing, though fines and claims can still happen.</div>
           </div>
           <div class="option-card" data-value="strong"
                role="radio" aria-checked="false" tabindex="-1"
-               aria-label="Modern Corporate. Strong institutions. Courts enforce contracts, but legal violations are very costly."
+               aria-label="Modern Corporate. Strong institutions. Courts enforce contracts, so reputation matters less, but legal violations are very costly."
                onclick="selectOption('institution-selector','strong')">
             <div class="option-icon" aria-hidden="true">🏛️</div>
             <div class="option-title">Modern Corporate</div>
-            <div class="option-body">Strong institutions. Courts enforce contracts,
-              but legal violations are very costly.</div>
+            <div class="option-body">Strong institutions. Courts enforce contracts, so reputation matters less, but legal violations are very costly.</div>
           </div>
         </div>
       </section>
 
       <section class="setup-section">
-        <h3>Your Trading Philosophy <span class="label-optional">optional</span></h3>
+        <h3>Your Trading Philosophy <span class="label-optional">(optional)</span></h3>
         <div class="three-col" id="personality-selector" role="radiogroup" aria-label="Your trading philosophy (optional)">
           <div class="option-card" data-value="maximizer"
                role="radio" aria-checked="false" tabindex="0"
@@ -100,6 +98,17 @@
             <div class="option-body">Avoid catastrophic losses</div>
           </div>
         </div>
+      </section>
+
+      <section class="saved-runs hidden" id="saved-runs" aria-labelledby="saved-runs-heading">
+        <h3 id="saved-runs-heading">Your saved games</h3>
+        <p class="hidden" id="resume-line"><span id="resume-desc"></span>
+          <button type="button" class="btn-secondary" onclick="resumeGame()">Resume game</button></p>
+        <p class="hidden" id="ledgers-line">Finished games stay here until you finish another in the same market.
+          <span class="ledger-buttons">
+            <button type="button" class="btn-secondary hidden" id="btn-ledger-weak" onclick="viewSavedLedger('weak')">View Ancient Bazaar results</button>
+            <button type="button" class="btn-secondary hidden" id="btn-ledger-strong" onclick="viewSavedLedger('strong')">View Modern Corporate results</button>
+          </span></p>
       </section>
 
       <button class="btn-primary" onclick="startGame()">Begin Trading →</button>
@@ -133,31 +142,53 @@
                     onclick="toggleRepInfo()">ⓘ</button>
           </div>
           <div class="stat-value" id="stat-rep">70</div>
+          <div class="tier-tag tier-medium" id="stat-rep-tier">Medium</div>
           <div class="info-panel hidden" id="rep-info-panel" role="note">
-            <p><strong>Above 80 (High):</strong> Full revenue. Lower lawsuit risk. Defects barely dent your reputation.</p>
-            <p><strong>40 to 80 (Medium):</strong> Full revenue. Moderate lawsuit risk and complaint impact.</p>
-            <p><strong>Below 40 (Low):</strong> Revenue is cut. Lawsuit risk is highest, and each defect erodes reputation fastest. This is the death-spiral zone.</p>
+            <p><strong>Above 80 (High).</strong> You earn full revenue. Defects cost fewer reputation points and are less likely to bring an additional penalty.</p>
+            <p><strong>40 to 80 (Medium).</strong> You still earn full revenue. Defects cost more reputation points and are more likely to bring an additional penalty.</p>
+            <p><strong>Below 40 (Low).</strong> Buyers pay less. Defects do the most damage to your reputation and are most likely to bring an additional penalty.</p>
           </div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Legal Risk</div>
-          <div class="stat-value risk-badge" id="stat-risk">Medium</div>
         </div>
       </div>
 
-      <div class="flavor-box">
-        <p id="flavor-text"></p>
+      <div class="flavor-box buyer-card" id="buyer-card">
+        <!-- Portrait duplicates the buyer label beside it, so it is decorative (alt=""). -->
+        <div class="portrait" aria-hidden="true">
+          <img id="buyer-portrait-img" alt="" width="96" height="96" hidden>
+          <span class="portrait-placeholder" id="buyer-portrait-ph"></span>
+        </div>
+        <div class="buyer-body">
+          <div class="buyer-badge"><span id="buyer-icon" aria-hidden="true"></span> <span id="buyer-label"></span></div>
+          <p class="buyer-desc" id="buyer-desc"></p>
+          <p id="flavor-text"></p>
+          <section class="buyer-risk" aria-labelledby="buyer-risk-heading">
+            <h3 id="buyer-risk-heading">If this shipment is defective</h3>
+            <ul>
+              <li id="buyer-refund"></li>
+              <li id="buyer-penalty"></li>
+            </ul>
+          </section>
+        </div>
       </div>
 
       <h3>Quality Assurance Level</h3>
+      <details class="qa-primer" id="qa-primer">
+        <summary>What each QA level does</summary>
+        <ul>
+          <li><strong>No QA</strong> costs nothing, but 2 shipments in 5 are defective.</li>
+          <li><strong>Basic QA</strong> costs 10 silver and cuts defective shipments to 1 in 5.</li>
+          <li><strong>Strict QA</strong> costs 25 silver and reduces defective shipments to 1 in 20. The extra 15 silver over Basic QA prevents about one defect every 7 rounds.</li>
+          <li>A defect costs a partial refund, covering only the defective ingots, and can damage your reputation. See the buyer card for what this particular buyer is likely to do, including the size of the refund and the chance of an additional penalty.</li>
+        </ul>
+      </details>
       <div class="qa-selector" id="qa-selector" role="radiogroup" aria-label="Quality assurance level">
         <div class="option-card qa-card" data-value="none"
              role="radio" aria-checked="false" tabindex="-1"
-             aria-label="No QA. Cost: 0 silver, 40% defect chance. Ship as-is. Fast and free."
+             aria-label="No QA. Cost: 0 silver, 40% defect chance. Ship without inspecting."
              onclick="selectQAOption('none')">
           <div class="qa-meta">Cost: 0 ◆ &nbsp;|&nbsp; 40% defect chance</div>
           <div class="option-title">No QA</div>
-          <div class="option-body">Ship as-is. Fast and free.</div>
+          <div class="option-body">Ship without inspecting.</div>
         </div>
         <div class="option-card qa-card selected" data-value="basic"
              role="radio" aria-checked="true" tabindex="0"
@@ -169,17 +200,17 @@
         </div>
         <div class="option-card qa-card" data-value="strict"
              role="radio" aria-checked="false" tabindex="-1"
-             aria-label="Strict QA. Cost: 25 silver, 5% defect chance. Full inspection. Peace of mind."
+             aria-label="Strict QA. Cost: 25 silver, 5% defect chance. Inspect every ingot."
              onclick="selectQAOption('strict')">
           <div class="qa-meta">Cost: 25 ◆ &nbsp;|&nbsp; 5% defect chance</div>
           <div class="option-title">Strict QA</div>
-          <div class="option-body">Full inspection. Peace of mind.</div>
+          <div class="option-body">Inspect every ingot.</div>
         </div>
       </div>
 
       <div id="pre-send-summary" class="pre-send-summary">
         <div class="summary-row">
-          <span class="summary-label">Expected Revenue</span>
+          <span class="summary-label">Revenue if accepted</span>
           <span id="pre-revenue" class="positive">+100 ◆</span>
         </div>
         <div class="summary-row">
@@ -188,9 +219,14 @@
         </div>
         <hr class="summary-divider">
         <div class="summary-row summary-net">
-          <span class="summary-label">Net if Accepted</span>
+          <span class="summary-label">Net if accepted</span>
           <span id="pre-net" class="positive">+90 ◆</span>
         </div>
+        <div class="summary-row summary-risk">
+          <span class="summary-label">Chance of a defect</span>
+          <span id="pre-defect">20%</span>
+        </div>
+        <p class="summary-note hidden" id="pre-low-note">Revenue is cut while your reputation is below 40.</p>
       </div>
 
       <button class="btn-primary" onclick="sendShipment()">Send Shipment →</button>
@@ -217,6 +253,14 @@
         <div class="outcome-sub" id="outcome-sub">The buyer accepts the copper.</div>
       </div>
 
+      <div class="buyer-strip" id="outcome-buyer">
+        <div class="portrait portrait--small" aria-hidden="true">
+          <img id="outcome-portrait-img" alt="" width="56" height="56" hidden>
+          <span class="portrait-placeholder" id="outcome-portrait-ph"></span>
+        </div>
+        <div class="buyer-badge"><span id="outcome-buyer-icon" aria-hidden="true"></span> <span id="outcome-buyer-label"></span></div>
+      </div>
+
       <table class="ledger-table">
         <tbody>
           <tr>
@@ -232,11 +276,11 @@
             <td id="ld-qa-cost">−10 ◆</td>
           </tr>
           <tr id="ld-refund-row">
-            <td>Refund to Buyer</td>
+            <td>Refund for defective ingots</td>
             <td id="ld-refund" class="negative">−30 ◆</td>
           </tr>
           <tr id="ld-lawsuit-row">
-            <td>Lawsuit Settlement</td>
+            <td id="ld-lawsuit-label">Lawsuit Settlement</td>
             <td id="ld-lawsuit" class="negative">−80 ◆</td>
           </tr>
           <tr class="ledger-total">
@@ -254,6 +298,7 @@
             <span class="rep-arrow">→</span>
             <span id="rep-after">73</span>
             <span id="rep-delta" class="rep-delta positive">(+3)</span>
+            <span class="tier-tag tier-medium" id="rep-tier-after">Medium</span>
           </div>
         </div>
         <div class="rep-bar-track">
@@ -262,8 +307,13 @@
       </div>
 
       <div id="lawsuit-box" class="lawsuit-box hidden">
-        ⚖️ <strong>Lawsuit Filed!</strong> <span id="lawsuit-desc"></span>
+        ⚖️ <strong id="lawsuit-title">Lawsuit Filed!</strong> <span id="lawsuit-desc"></span>
       </div>
+
+      <section class="why-box" aria-labelledby="why-heading">
+        <h3 id="why-heading">Why this happened</h3>
+        <ul id="outcome-why"></ul>
+      </section>
 
       <div class="sparkline-wrap">
         <div class="sparkline-title">Profit history</div>
@@ -298,7 +348,7 @@
           <div class="final-stat-value" id="db-defects">—</div>
         </div>
         <div class="final-stat">
-          <div class="final-stat-label">Lawsuits Filed</div>
+          <div class="final-stat-label">Additional penalties</div>
           <div class="final-stat-value" id="db-lawsuits">—</div>
         </div>
       </div>
@@ -308,6 +358,20 @@
         <div class="sparkline" id="sparkline-debrief"></div>
       </div>
 
+      <div class="debrief-section trend-section">
+        <h3>Your season, round by round</h3>
+        <div class="trend-charts">
+          <figure class="trend-chart">
+            <figcaption>Your silver balance over time</figcaption>
+            <div id="db-chart-silver"></div>
+          </figure>
+          <figure class="trend-chart">
+            <figcaption>Your reputation over time</figcaption>
+            <div id="db-chart-rep"></div>
+          </figure>
+        </div>
+      </div>
+
       <div class="debrief-section">
         <h3>Your revealed strategy</h3>
         <div id="db-revealed"></div>
@@ -315,7 +379,7 @@
 
       <div class="debrief-section counterfactual-section">
         <h3>What if you had made different QA choices?</h3>
-        <p class="section-lede">Same world, same shocks — only your decisions change.</p>
+        <p class="section-lede">Each row replays your 10 buyers with the same dice rolls. Only the QA choice changes.</p>
         <div id="db-strategy-table"></div>
       </div>
 
@@ -350,7 +414,7 @@
 
   <script src="game.js"></script>
   <footer class="bottombar">
-    <span>Quality Assurance in Ancient Mesopotamia — a teaching simulation. Made by Eric McKee.</span>
+    <span>A teaching simulation of quality assurance in ancient Mesopotamia, made by Eric McKee.</span>
   </footer>
 </body>
 </html>

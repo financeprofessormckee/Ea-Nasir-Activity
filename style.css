@@ -307,7 +307,7 @@ p {
 
 .stats-row {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 10px;
   margin-bottom: 16px;
 }
@@ -380,10 +380,6 @@ p {
 .info-panel.hidden { display: none; }
 
 /* Risk badge colours */
-.risk-badge { display: inline-block; border-radius: 5px; padding: 1px 7px; }
-.risk-low    { background: #d1fae5; color: #065f46; }
-.risk-medium { background: #fef3c7; color: #92400e; }
-.risk-high   { background: #fee2e2; color: #991b1b; }
 
 /* ── Flavor box ──────────────────────────────────────────── */
 
@@ -401,6 +397,88 @@ p {
   font-size: .88rem;
   line-height: 1.55;
   margin: 0;
+}
+
+/* ── Buyer card + portraits ──────────────────────────────── */
+
+/* Per-type accent stripe. Decorative only: the type is always named in text. */
+[data-buyer="palace"]  { --buyer-accent: #2c4a7e; }  /* lapis */
+[data-buyer="temple"]  { --buyer-accent: #5a3e2b; }  /* bitumen umber */
+[data-buyer="guild"]   { --buyer-accent: var(--accent); }  /* copper */
+[data-buyer="foreign"] { --buyer-accent: #2a6464; }  /* Gulf teal */
+
+.buyer-card {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  border-left-color: var(--buyer-accent, var(--accent));
+}
+
+.buyer-body { flex: 1; min-width: 0; }
+
+.buyer-badge {
+  font-weight: 700;
+  font-size: .9rem;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.buyer-card .buyer-desc {
+  font-style: normal;
+  color: var(--text);
+  font-size: .85rem;
+  margin-bottom: 6px;
+}
+
+.buyer-risk {
+  color: var(--text);
+  font-size: .85rem;
+  font-style: normal;
+  margin-top: 10px;
+}
+
+.buyer-risk h3 { font-size: inherit; color: inherit; margin: 0 0 2px; }
+.buyer-risk ul { margin: 0; padding-inline-start: 1.2em; }
+
+.portrait {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  border-radius: var(--r);
+  overflow: hidden;
+  background: var(--bg);
+  border: 2px solid var(--buyer-accent, var(--border));
+}
+
+.portrait img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.portrait img[hidden], .portrait-placeholder[hidden] { display: none; }
+
+/* Stand-in until the ART_BIBLE.md portraits are generated. */
+.portrait-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 2.6rem;
+  font-weight: 700;
+  color: var(--buyer-accent, var(--muted));
+  background: repeating-linear-gradient(135deg, var(--bg) 0 8px, #efe3cc 8px 16px);
+}
+
+.portrait--small { width: 56px; height: 56px; }
+.portrait--small .portrait-placeholder { font-size: 1.5rem; }
+
+.buyer-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: -6px 0 16px;
+}
+
+@media (max-width: 600px) {
+  .buyer-card { flex-direction: column; }
 }
 
 /* ── Outcome banner ──────────────────────────────────────── */
@@ -702,6 +780,84 @@ p {
   margin-top: 4px;
 }
 
+/* ── Reputation tier tag (text, so the tier is never colour alone) ── */
+
+.tier-tag {
+  display: inline-block;
+  font-size: .72rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  margin-top: 2px;
+}
+.tier-high   { background: #d1fae5; color: #065f46; }
+.tier-medium { background: #fef3c7; color: #92400e; }
+.tier-low    { background: #fee2e2; color: #991b1b; }
+.rep-meter-values .tier-tag { margin: 0 0 0 6px; }
+
+/* ── QA primer ───────────────────────────────────────────── */
+
+.qa-primer {
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: .88rem;
+  background: #f8efe0;
+}
+.qa-primer summary { cursor: pointer; font-weight: 700; color: var(--accent-h); min-height: 24px; }
+.qa-primer ul { margin: 8px 0 2px 18px; line-height: 1.5; }
+
+.summary-risk { color: var(--muted); }
+.summary-note { margin-top: 4px; color: var(--danger); font-weight: 700; }
+
+/* ── Why this happened ───────────────────────────────────── */
+
+.why-box {
+  background: #f8efe0;
+  border-left: 4px solid var(--accent);
+  border-radius: var(--r);
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: .9rem;
+  line-height: 1.5;
+}
+.why-box h3 { font-size: .95rem; margin-bottom: 4px; }
+.why-box ul { margin-left: 18px; }
+.why-box li + li { margin-top: 3px; }
+
+/* ── Saved games ─────────────────────────────────────────── */
+
+.saved-runs {
+  border: 1px dashed var(--border);
+  border-radius: var(--r);
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: .9rem;
+}
+.saved-runs p + p { margin-top: 8px; }
+.saved-runs .btn-secondary { margin: 6px 6px 0 0; min-height: 36px; }
+.ledger-buttons { display: block; }
+
+/* ── Trend charts ────────────────────────────────────────── */
+
+.trend-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.trend-chart figcaption { font-size: .82rem; color: var(--muted); margin-bottom: 2px; }
+.trend-svg { display: block; width: 100%; height: auto; }
+.trend-axis { font-size: 10px; fill: var(--muted); }
+.trend-base { stroke: var(--border); stroke-width: 1; }
+.trend-ref  { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 3; }
+.trend-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.trend-dot  { fill: var(--accent); stroke: var(--card-bg); stroke-width: 2; }
+.trend-hit  { fill: transparent; }
+.trend-point:hover .trend-dot { r: 5; }
+.trend-label { font-size: 11px; font-weight: 700; fill: var(--text); }
+
+/* ── Key lesson extras ───────────────────────────────────── */
+
+.lesson-recap, .lesson-example { margin-top: 8px; }
+.lesson-second { margin-top: 12px; padding-top: 8px; border-top: 1px dashed var(--border); }
+
 /* ── Utility ─────────────────────────────────────────────── */
 
 .hidden { display: none !important; }
@@ -730,4 +886,6 @@ p {
   .final-stats-grid { grid-template-columns: 1fr 1fr; }
 
   .two-col { grid-template-columns: 1fr 1fr; }
+
+  .trend-charts { grid-template-columns: 1fr; }
 }

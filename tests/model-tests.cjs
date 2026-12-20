@@ -1,5 +1,10 @@
 'use strict';
 
+// Model tests for the private Ea-Nasir build, adapted from the contributor suite
+// in the public repo (PR #13). The private build adds buyer types, so each case
+// pins its buyers on `state.customerOrder` and derives expected values from
+// QA_OPTIONS, BUYER_TYPES and INSTITUTIONS instead of the public literals.
+
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -8,31 +13,118 @@ const vm = require('node:vm');
 let checks = 0;
 function equal(actual, expected, message) {
   checks++;
-  assert.deepEqual(actual, expected, message);
+  // Objects built inside the vm context carry its own Object.prototype; copy
+  // them into this realm so deepEqual compares values only.
+  const local = v => (v !== null && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v);
+  assert.deepEqual(local(actual), local(expected), message);
+}
+function ok(value, message) {
+  checks++;
+  assert.ok(value, message);
 }
 
+const storage = new Map();
 const game = vm.createContext({
   document: {
     addEventListener() {},
+    getElementById() { return null; },
+    querySelectorAll() { return []; },
     querySelector(selector) {
-      if (selector.startsWith('#institution-selector')) return { dataset: { value: game.market } };
-      if (selector.startsWith('#qa-selector') && game.qa) return { dataset: { value: game.qa } };
-      return null;
+      return selector.startsWith('#institution-selector') ? { dataset: { value: game.market } } : null;
     },
-    getElementById(id) {
-      return (game.elements && game.elements[id]) || null;
-    },
+  },
+  window: {},
+  localStorage: {
+    getItem: key => (storage.has(key) ? storage.get(key) : null),
+    setItem: (key, value) => { storage.set(key, String(value)); },
   },
   Math: Object.create(Math),
 });
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../game.js'), 'utf8'), game);
-game.renderRoundScreen = game.showScreen = () => {};
+game.renderRoundScreen = game.showScreen = game.renderOutcomeScreen = game.renderDebriefScreen = () => {};
 
-function start(market) {
+const QA = vm.runInContext('QA_OPTIONS', game);
+const BUYERS = vm.runInContext('BUYER_TYPES', game);
+const INST = vm.runInContext('INSTITUTIONS', game);
+const START_SILVER = vm.runInContext('STARTING_SILVER', game);
+const START_REP = vm.runInContext('STARTING_REP', game);
+const ROUNDS = vm.runInContext('TOTAL_ROUNDS', game);
+const TYPES = Object.keys(BUYERS);
+
+// ── Reference model, written from the rules rather than from game.js ──
+const tierOf = rep => (rep > 80 ? 'high' : rep >= 40 ? 'medium' : 'low');
+const mult = (type, market) => BUYERS[type].mult[market];
+const roll = (r, [lo, hi]) => lo + Math.floor(r * (hi - lo + 1));
+const clampRep = rep => Math.max(0, Math.min(100, rep));
+const revenueOf = (market, type, tier) =>
+  Math.round((tier === 'low' ? INST[market].revenueLowRep : INST[market].revenueBase) * mult(type, market).revenue);
+const chanceOf = (market, type, tier) => Math.min(1, INST[market].lawsuitProb[tier] * mult(type, market).lawsuitProb);
+const repMove = (market, type, tier, defective) => {
+  const c = INST[market], m = mult(type, market);
+  return defective
+    ? -Math.round(c.repDropBase * c.repSpeedMult * c.complaintMult[tier] * m.repDrop)
+    : Math.round(c.repGainBase * c.repSpeedMult * m.repGain);
+};
+
+function refOutcome(market, type, qaKey, rep, [d, r, l, k]) {
+  const c = INST[market], m = mult(type, market), tier = tierOf(rep);
+  const revenue = revenueOf(market, type, tier);
+  const isDefective = d < QA[qaKey].defectProb;
+  const refund = isDefective ? Math.round(roll(r, c.refundRange) * m.refund) : 0;
+  const lawsuitFiled = isDefective && l < chanceOf(market, type, tier);
+  const lawsuitCost = lawsuitFiled ? Math.round(roll(k, c.lawsuitCostRange) * m.lawsuitCost) : 0;
+  return { revenue, isDefective, refund, lawsuitFiled, lawsuitCost,
+           repChange: repMove(market, type, tier, isDefective),
+           profit: revenue - QA[qaKey].cost - refund - lawsuitCost };
+}
+
+// Fold a played game under one fixed QA choice, using its recorded draws.
+function refReplay(market, history, qaKey) {
+  let silver = START_SILVER, rep = START_REP, defects = 0;
+  for (const h of history) {
+    const o = refOutcome(market, h.buyerType, qaKey, rep,
+      [h.defectRoll, h.refundRoll, h.lawsuitOccursRoll, h.lawsuitCostRoll]);
+    silver += o.profit;
+    rep = clampRep(rep + o.repChange);
+    if (o.isDefective) defects++;
+  }
+  return { silver, reputation: rep, defects };
+}
+
+// Expected final silver by enumerating every defect path (lawsuits move no
+// reputation, so only defects branch). Independent of the game's tier-weight map.
+function refExpected(market, history) {
+  const c = INST[market];
+  const meanOf = ([lo, hi], s) => {
+    let t = 0;
+    for (let a = lo; a <= hi; a++) t += Math.round(a * s);
+    return t / (hi - lo + 1);
+  };
+  let total = 0;
+  (function walk(i, rep, silver, p) {
+    if (i === history.length) { total += p * silver; return; }
+    const h = history[i], m = mult(h.buyerType, market), q = QA[h.qaKey], tier = tierOf(rep);
+    const base = silver + revenueOf(market, h.buyerType, tier) - q.cost;
+    const loss = meanOf(c.refundRange, m.refund) + chanceOf(market, h.buyerType, tier) * meanOf(c.lawsuitCostRange, m.lawsuitCost);
+    walk(i + 1, clampRep(rep + repMove(market, h.buyerType, tier, false)), base, p * (1 - q.defectProb));
+    walk(i + 1, clampRep(rep + repMove(market, h.buyerType, tier, true)), base - loss, p * q.defectProb);
+  })(0, START_REP, START_SILVER, 1);
+  return Math.round(total);
+}
+
+// ── Harness ──
+// `buyers` pins the customer order; a short list is padded with its last type.
+function start(market, buyers) {
   game.market = market;
   game.Math.random = () => 0.5; // customer shuffle
   game.startGame();
-  return vm.runInContext('state', game);
+  const state = vm.runInContext('state', game);
+  if (buyers) {
+    const list = [].concat(buyers);
+    state.customerOrder = Array.from({ length: ROUNDS },
+      (_, i) => ({ type: list[Math.min(i, list.length - 1)], text: '' }));
+  }
+  return state;
 }
 
 function ship(qa, defect, refund, lawsuit, cost) {
@@ -46,278 +138,379 @@ function ship(qa, defect, refund, lawsuit, cost) {
   return record;
 }
 
-// The published defect rates are strict cutoffs, with no costs beyond QA on success.
-for (const [qa, cutoff, fee] of [['none', 0.40, 0], ['basic', 0.20, 10], ['strict', 0.05, 25]]) {
-  start('weak');
-  const good = ship(qa, cutoff, 0, 0, 0);
-  equal([good.isDefective, good.qaCost, good.refund, good.lawsuitCost, good.silverAfter],
-    [false, fee, 0, 0, 300 - fee], qa + ' at cutoff');
-
-  start('weak');
-  const bad = ship(qa, cutoff - 0.001, 0.999, 0.015, 0);
-  equal([bad.isDefective, bad.refund, bad.lawsuitFiled, bad.silverAfter],
-    [true, 60, false, 240 - fee], qa + ' just below cutoff with maximum refund');
+// ── The real customer draw always includes both extremes ──
+for (const market of ['weak', 'strong']) {
+  const order = start(market).customerOrder;
+  equal(order.length, ROUNDS, market + ' customer order fills the season');
+  ok(order.some(o => o.type === 'palace') && order.some(o => o.type === 'foreign'),
+    market + ' customer order meets a Palace and a Foreign buyer');
 }
 
-for (const [rep, tier, weak, strong] of [
-  [39, 'low', 75, 90], [40, 'medium', 100, 100],
-  [80, 'medium', 100, 100], [81, 'high', 100, 100],
-]) {
-  equal(game.getRepTier(rep), tier, 'Reputation tier at ' + rep);
-  for (const [market, revenue] of [['weak', weak], ['strong', strong]]) {
-    start(market).reputation = rep;
-    equal(game.getExpectedRevenue(), revenue, market + ' quote at ' + rep);
-    const record = ship('none', 0.8, 0, 0, 0);
-    equal([record.revenue, record.revenuePenalty], [revenue, 100 - revenue],
-      market + ' ledger at ' + rep);
+// ── Published defect rates are strict cutoffs, for every buyer ──
+// The lawsuit roll sits exactly on the buyer's penalty chance, which is also strict.
+for (const market of ['weak', 'strong']) {
+  const c = INST[market];
+  for (const type of TYPES) {
+    const m = mult(type, market), tier = tierOf(START_REP);
+    const revenue = revenueOf(market, type, tier);
+    for (const [qa, { defectProb: cutoff, cost: fee }] of Object.entries(QA)) {
+      start(market, type);
+      const good = ship(qa, cutoff, 0, 0, 0);
+      equal([good.isDefective, good.qaCost, good.refund, good.lawsuitCost, good.silverAfter],
+        [false, fee, 0, 0, START_SILVER + revenue - fee], [market, type, qa, 'at cutoff'].join(' '));
+
+      start(market, type);
+      const maxRefund = Math.round(c.refundRange[1] * m.refund);
+      const bad = ship(qa, cutoff - 0.001, 0.999, chanceOf(market, type, tier), 0);
+      equal([bad.isDefective, bad.refund, bad.lawsuitFiled, bad.silverAfter],
+        [true, maxRefund, false, START_SILVER + revenue - fee - maxRefund],
+        [market, type, qa, 'just below cutoff with maximum refund'].join(' '));
+    }
   }
 }
 
-const corporate = start('strong');
-const loss = ship('strict', 0, 0.999, 0, 0.999);
-// 200 opening silver + 100 revenue - 25 QA - 80 refund - 250 lawsuit.
-equal([loss.silverBefore, loss.roundProfit, loss.silverAfter], [200, -255, -55],
-  'Maximum corporate losses can leave negative silver');
-equal([corporate.silver, corporate.reputation, corporate.defectiveShipments, corporate.lawsuits],
-  [-55, 66, 1, 1], 'A lawsuit and its defect each count once');
-
-const bazaar = start('weak');
-ship('basic', 0.10, 0.5, 0.015, 0.5); // +45, reputation falls to 38
-game.nextRound();
-ship('strict', 0.05, 0, 0.02, 0.999); // +50, reputation recovers to 46
-game.nextRound();
-ship('none', 0.40, 0, 0, 0); // +100
-const before = JSON.stringify(bazaar);
-const comparison = game.computeStrategyComparison();
-// With less inspection the second shipment incurs a 30 refund and 70 lawsuit.
-// The third sale then earns only 75. Strict QA avoids both defects.
-for (const [strategy, silver, reputation] of [
-  ['actual', 395, 54], ['none', 305, 8], ['basic', 275, 8], ['strict', 425, 94],
-]) {
-  const result = comparison[strategy];
-  equal([result.silver, result.reputation], [silver, reputation], strategy + ' replay');
+// ── Tier boundaries 39/40/80/81 and the low-tier revenue cut ──
+for (const [rep, tier] of [[39, 'low'], [40, 'medium'], [80, 'medium'], [81, 'high']]) {
+  equal(game.getRepTier(rep), tier, 'Reputation tier at ' + rep);
+  for (const market of ['weak', 'strong']) {
+    for (const type of TYPES) {
+      const full = revenueOf(market, type, 'high');
+      const revenue = revenueOf(market, type, tier);
+      if (tier === 'low') ok(revenue < full, [market, type, 'low tier cuts revenue'].join(' '));
+      else equal(revenue, full, [market, type, 'full revenue at', rep].join(' '));
+      start(market, type).reputation = rep;
+      equal(game.getExpectedRevenue(), revenue, [market, type, 'quote at', rep].join(' '));
+      const record = ship('none', 0.8, 0, 0, 0);
+      equal([record.revenue, record.revenuePenalty], [revenue, full - revenue],
+        [market, type, 'ledger at', rep].join(' '));
+    }
+  }
 }
-equal(JSON.stringify(bazaar), before, 'Replay leaves the student ledger intact');
 
+// ── Each buyer's multipliers really change the outcome ──
+// Compared with the unscaled institution value a guild-neutral buyer would face.
+const inert = [];
 for (const market of ['weak', 'strong']) {
-  const state = start(market);
-  for (let round = 1; round <= 10; round++) {
+  const c = INST[market], tier = tierOf(START_REP);
+  for (const type of TYPES) {
+    const m = mult(type, market);
+    let changed = 0;
+    const tag = (key) => [market, type, key, 'multiplier'].join(' ');
+    // The game must apply the scaled value; whether that differs from the base
+    // is a property of the constants, so a rounding-inert multiplier is noted, not hidden.
+    const effect = (key, actual, scaled, base) => {
+      equal(actual, scaled, tag(key));
+      if (scaled !== base) changed++;
+      else inert.push(tag(key) + ' (' + m[key] + ') rounds to the base value ' + base);
+    };
+
+    if (m.revenue !== 1) {
+      start(market, type);
+      const r = ship('strict', 0.999, 0, 0, 0);
+      effect('revenue', r.revenue, Math.round(c.revenueBase * m.revenue), c.revenueBase);
+    }
+    if (m.refund !== 1) {
+      start(market, type);
+      const r = ship('none', 0, 0.999, 0.999, 0);
+      effect('refund', r.refund, Math.round(c.refundRange[1] * m.refund), c.refundRange[1]);
+    }
+    if (m.lawsuitProb !== 1) {
+      // A roll between the base chance and the buyer's chance: the buyer flips the result.
+      const base = c.lawsuitProb[tier], scaled = chanceOf(market, type, tier), between = (base + scaled) / 2;
+      start(market, type);
+      const r = ship('none', 0, 0, between, 0);
+      effect('lawsuitProb', r.lawsuitFiled, between < scaled, between < base);
+    }
+    if (m.lawsuitCost !== 1) {
+      start(market, type);
+      const r = ship('none', 0, 0, 0, 0.999);
+      equal(r.lawsuitFiled, true, tag('lawsuit cost') + ' case files a lawsuit');
+      effect('lawsuitCost', r.lawsuitCost, Math.round(c.lawsuitCostRange[1] * m.lawsuitCost), c.lawsuitCostRange[1]);
+    }
+    if (m.repDrop !== 1) {
+      start(market, type);
+      const r = ship('none', 0, 0, 0.999, 0);
+      effect('repDrop', r.repChange, repMove(market, type, tier, true),
+        -Math.round(c.repDropBase * c.repSpeedMult * c.complaintMult[tier]));
+    }
+    if (m.repGain !== 1) {
+      start(market, type);
+      const r = ship('none', 0.999, 0, 0, 0);
+      effect('repGain', r.repChange, repMove(market, type, tier, false),
+        Math.round(c.repGainBase * c.repSpeedMult));
+    }
+    ok(changed > 0, market + ' ' + type + ' differs from the base institution somewhere');
+  }
+}
+
+// ── Negative silver, and a lawsuit and its defect each counted once ──
+{
+  const market = 'strong', type = 'palace', c = INST[market], m = mult(type, market);
+  const corporate = start(market, type);
+  const loss = ship('strict', 0, 0.999, 0, 0.999);
+  const revenue = revenueOf(market, type, tierOf(START_REP));
+  const profit = revenue - QA.strict.cost - Math.round(c.refundRange[1] * m.refund)
+    - Math.round(c.lawsuitCostRange[1] * m.lawsuitCost);
+  ok(START_SILVER + profit < 0, 'This case is meant to end below zero');
+  equal([loss.silverBefore, loss.roundProfit, loss.silverAfter], [START_SILVER, profit, START_SILVER + profit],
+    'Maximum corporate losses can leave negative silver');
+  equal([corporate.silver, corporate.reputation, corporate.defectiveShipments, corporate.lawsuits],
+    [START_SILVER + profit, START_REP + repMove(market, type, tierOf(START_REP), true), 1, 1],
+    'A lawsuit and its defect each count once');
+}
+
+// ── Three-round bazaar replay across buyer types ──
+{
+  const market = 'weak';
+  const bazaar = start(market, ['temple', 'palace', 'foreign']);
+  ship('basic', 0.10, 0.5, 0.015, 0.5);
+  game.nextRound();
+  ship('strict', 0.05, 0, 0.02, 0.999);
+  game.nextRound();
+  ship('none', 0.40, 0, 0, 0);
+  const before = JSON.stringify(bazaar);
+  const comparison = game.computeStrategyComparison();
+  for (const qa of Object.keys(QA)) {
+    equal(comparison[qa], refReplay(market, bazaar.history, qa), qa + ' replay');
+  }
+  equal(comparison.actual, { silver: bazaar.silver, reputation: bazaar.reputation, defects: bazaar.defectiveShipments },
+    'Actual column reports the student ledger');
+  equal(comparison.strict.defects, 0, 'Strict QA avoids every defect in this world');
+  ok(comparison.none.defects > comparison.actual.defects, 'Less inspection turns up more defects');
+  equal(JSON.stringify(bazaar), before, 'Replay leaves the student ledger intact');
+}
+
+// ── Ten clean rounds with ordinary merchants, then a full drawn season ──
+for (const market of ['weak', 'strong']) {
+  const state = start(market, 'guild');
+  for (let round = 1; round <= ROUNDS; round++) {
     if (round > 1) game.nextRound();
     ship('basic', 0.20, 0, 0.09, 0);
   }
   const result = game.computeStrategyComparison();
-  const finalRep = market === 'weak' ? 100 : 90;
-  equal([state.history.length, state.silver, state.reputation], [10, 1100, finalRep],
-    market + ' ten clean shipments at 90 silver each');
+  const perRound = revenueOf(market, 'guild', 'high') - QA.basic.cost;
+  const finalRep = clampRep(START_REP + ROUNDS * repMove(market, 'guild', 'medium', false));
+  equal([state.history.length, state.silver, state.reputation],
+    [ROUNDS, START_SILVER + ROUNDS * perRound, finalRep], market + ' ten clean shipments');
   equal(result.basic, result.actual, market + ' fixed QA reproduces the final balance');
-  equal([result.strict.silver, result.strict.reputation], [950, finalRep],
-    market + ' strict inspection costs 15 more per round');
-  if (market === 'strong') {
-    // No QA loses 90 per round, then 100 for the last two after reputation drops below 40.
-    equal([result.none.silver, result.none.reputation], [-720, 28], 'Corporate replay reprices late sales');
-    // Basic QA earns 90 less a 20% chance of a 60 refund and a 10% chance
-    // of a 200 lawsuit conditional on that defect. Expected profit is 74 per round.
-    equal(game.computeExpectedValue(), 940, 'Expected balance differs from realized good luck');
+  equal([result.strict.silver, result.strict.reputation],
+    [state.silver - ROUNDS * (QA.strict.cost - QA.basic.cost), finalRep],
+    market + ' strict inspection costs the QA difference each round');
+  equal(result.none, refReplay(market, state.history, 'none'), market + ' no-QA replay reprices late sales');
+  const expected = game.computeExpectedValue();
+  equal(expected, refExpected(market, state.history), market + ' expected balance matches path enumeration');
+  ok(expected !== state.silver, market + ' expected balance differs from realized good luck');
+}
+
+for (const market of ['weak', 'strong']) {
+  const state = start(market); // the game's own shuffled customer order
+  const draws = [0.03, 0.31, 0.62, 0.17, 0.88, 0.45, 0.12, 0.73, 0.26, 0.58];
+  const plan = ['none', 'basic', 'strict', 'none', 'basic', 'none', 'strict', 'basic', 'none', 'basic'];
+  for (let round = 1; round <= ROUNDS; round++) {
+    if (round > 1) game.nextRound();
+    const d = draws[round - 1];
+    ship(plan[round - 1], d, (d * 7) % 1, (d * 3) % 0.2, (d * 11) % 1);
+  }
+  const before = JSON.stringify(state);
+  const result = game.computeStrategyComparison();
+  equal(state.history.map(h => h.buyerType), state.customerOrder.map(o => o.type),
+    market + ' records the buyer each round');
+  const ledger = state.history.reduce((s, h) => {
+    const o = refOutcome(market, h.buyerType, h.qaKey, s.rep, [h.defectRoll, h.refundRoll, h.lawsuitOccursRoll, h.lawsuitCostRoll]);
+    return { silver: s.silver + o.profit, rep: clampRep(s.rep + o.repChange) };
+  }, { silver: START_SILVER, rep: START_REP });
+  equal([state.silver, state.reputation], [ledger.silver, ledger.rep], market + ' mixed season ledger');
+  equal(state.defectiveShipments, state.history.filter(h => h.isDefective).length, market + ' defects counted once');
+  equal(state.lawsuits, state.history.filter(h => h.lawsuitFiled).length, market + ' lawsuits counted once');
+  for (const qa of Object.keys(QA)) {
+    equal(result[qa], refReplay(market, state.history, qa), market + ' mixed season ' + qa + ' replay');
+  }
+  equal(game.computeExpectedValue(), refExpected(market, state.history), market + ' mixed season expected balance');
+  equal(JSON.stringify(state), before, market + ' mixed season replay leaves the ledger intact');
+}
+
+// ── Debrief: strategy classification and lesson order ──
+// Ports the intent of public PRs #14 and #15 to the buyer-type build. Each
+// plan entry is [qa, buyer, defective, lawsuit]; a defect draws 0.01 (below
+// every QA level's defect rate) and the lowest refund.
+function season(market, plan, personality) {
+  const state = start(market, plan.map(p => p[1]));
+  state.personalityType = personality || null;
+  plan.forEach(([qa, , defective, lawsuit], i) => {
+    if (i > 0) game.nextRound();
+    ship(qa, defective ? 0.01 : 0.99, 0, lawsuit ? 0 : 0.999, 0);
+  });
+  const cls = game.classifyRevealedStrategy();
+  return { state, cls, lessons: game.lessonCandidates(cls, game.computeStrategyComparison()) };
+}
+const same10 = (qa, buyer) => Array.from({ length: ROUNDS }, () => [qa, buyer, false, false]);
+const alternate = (qaA, buyerA, qaB, buyerB) =>
+  Array.from({ length: ROUNDS }, (_, i) => (i % 2 ? [qaB, buyerB, false, false] : [qaA, buyerA, false, false]));
+
+{
+  // Ten clean No QA rounds with the Merchant: reputation only rises.
+  const { cls, lessons } = season('weak', same10('none', 'guild'));
+  equal([cls.counts, cls.dominant, cls.cautionIndex, cls.adaptive, cls.isStatic, cls.exAnteOptimal,
+    Boolean(cls.statedRevealedGap), cls.counterpartyAware],
+    [{ none: 10, basic: 0, strict: 0 }, 'none', 0, false, true, false, false, false],
+    'Bazaar clean No QA season classification');
+  equal(lessons, ['luckyWeak', 'staticStrategy', 'wrongRegime'], 'Bazaar clean No QA season lessons');
+}
+{
+  // One Merchant defect at 70 costs 16 x 2 x 1.25 = 40 reputation, so 30 is a collapse.
+  const { state, lessons } = season('weak', [['none', 'guild', true, false], ...same10('none', 'guild').slice(1)]);
+  equal(state.history[0].repAfter, 30, 'A Merchant defect at 70 leaves 30 in the bazaar');
+  equal(lessons, ['deathSpiral', 'staticStrategy', 'wrongRegime'], 'An early dip below 40 is a death spiral');
+}
+{
+  // Raising QA right after a defect is adaptive and outranks the caution lessons.
+  const { cls, lessons } = season('weak', [['none', 'guild', true, false], ...same10('basic', 'guild').slice(1)]);
+  equal([cls.counts, cls.dominant, cls.cautionIndex, cls.adaptive, cls.exAnteOptimal],
+    [{ none: 1, basic: 9, strict: 0 }, 'basic', 0.9, true, true], 'Raise after a defect classification');
+  equal(lessons, ['bayesian', 'internalized'], 'Raise after a defect lessons');
+}
+{
+  const minimizer = season('weak', same10('strict', 'guild'), 'minimizer');
+  equal(minimizer.lessons, ['reputationAsCapital', 'staticStrategy', 'wrongRegime'],
+    'Bazaar strict season as a stated minimizer');
+  const maximizer = season('weak', same10('strict', 'guild'), 'maximizer');
+  equal(maximizer.lessons, ['reputationAsCapital', 'staticStrategy', 'statedVsRevealed', 'wrongRegime'],
+    'Bazaar strict season as a stated maximizer adds the stated-vs-revealed lesson');
+  equal(season('weak', same10('basic', 'guild'), 'builder').lessons, ['staticStrategy', 'internalized'],
+    'Bazaar Basic season as a stated builder');
+}
+{
+  equal(season('strong', same10('strict', 'guild')).lessons, ['overInsurance', 'staticStrategy', 'wrongRegime'],
+    'Corporate strict season is over-insurance');
+  equal(season('strong', same10('none', 'guild')).lessons, ['luckyBinary', 'staticStrategy', 'wrongRegime'],
+    'Corporate clean No QA season is the lucky side of a binary risk');
+  // Networked buyer at medium: 0.15 x 1.0 chance of a penalty, and the lawsuit draw is 0.
+  const sued = season('strong', [['none', 'guild', true, true], ...same10('none', 'guild').slice(1)]);
+  equal([sued.state.lawsuits, sued.lessons], [1, ['formalLiability', 'staticStrategy', 'wrongRegime']],
+    'A corporate penalty makes formal liability the lesson');
+}
+
+// Counterparty-aware: palace and temple orders inspected at least one full QA
+// level harder, on average, than foreign ones. On a 5-5 tie the earlier key
+// ('none') is the dominant choice, as classifyRevealedStrategy scans in order.
+for (const [label, plan, aware, lessons] of [
+  ['Strict for the palace, none for the foreigner', alternate('strict', 'palace', 'none', 'foreign'),
+    true, ['counterpartyAware', 'wrongRegime']],
+  // Caution index 0.5 is also low caution, so the market's low-caution lesson follows.
+  ['Basic for the palace, none for the foreigner (exactly one level)', alternate('basic', 'palace', 'none', 'foreign'),
+    true, { weak: ['counterpartyAware', 'luckyWeak', 'wrongRegime'],
+            strong: ['counterpartyAware', 'luckyBinary', 'wrongRegime'] }],
+  ['Strict for the temple, none for the foreigner', alternate('strict', 'temple', 'none', 'foreign'),
+    true, ['counterpartyAware', 'wrongRegime']],
+  ['Basic for both', alternate('basic', 'palace', 'basic', 'foreign'),
+    false, ['staticStrategy', 'internalized']],
+  ['Strict for the palace, no foreign buyers', alternate('strict', 'palace', 'none', 'guild'),
+    false, ['wrongRegime']],
+]) {
+  for (const market of ['weak', 'strong']) {
+    const { cls, lessons: got } = season(market, plan);
+    equal([cls.counterpartyAware, got], [aware, Array.isArray(lessons) ? lessons : lessons[market]],
+      market + ': ' + label);
+  }
+}
+{
+  // A foreign defect followed by a strict palace order is also "adaptive";
+  // counterparty awareness still comes first.
+  const plan = alternate('strict', 'palace', 'none', 'foreign');
+  plan[1] = ['none', 'foreign', true, false];
+  const { cls, lessons } = season('weak', plan);
+  equal([cls.adaptive, lessons], [true, ['counterpartyAware', 'bayesian', 'wrongRegime']],
+    'Counterparty awareness outranks Bayesian updating');
+  for (const market of ['weak', 'strong']) {
+    const r = season(market, alternate('strict', 'palace', 'none', 'foreign'));
+    const body = game.fillLesson('counterpartyAware', r.cls);
+    const names = [game.buyerInfo('palace').label, game.buyerInfo('temple').label, game.buyerInfo('foreign').label];
+    ok(names.every(n => body.includes(n)) && !/[{}]/.test(body),
+      market + ' counterparty lesson names ' + names.join(', ') + ' and leaves no placeholder');
   }
 }
 
-// ── Shipment preview (pre-send summary) ──────────────────────
-// The preview shows revenue, QA cost and the payoff if the buyer accepts the
-// shipment. Closed #11 relabelled that payoff from "Expected Net" to
-// "Net if Accepted", because it ignores the chance of a defect.
-const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
-equal([/Net if Accepted<\/span>\s*<span id="pre-net"/.test(html), html.includes('Expected Net')],
-  [true, false], 'Preview labels the successful-shipment payoff as Net if Accepted');
+// ── Copied summary text ──
+{
+  // Bazaar Merchant, No QA defect in round 1 (refund 30, reputation 70 -> 30),
+  // then Basic QA: round 2 sells at the low-reputation 75, rounds 3-10 at 100.
+  // Silver: 70 + 65 + 8 x 90 = 855 over the start. Reputation climbs 10 a round from 30 to 100.
+  const { state } = season('weak', [['none', 'guild', true, false], ...same10('basic', 'guild').slice(1)], 'builder');
+  equal([state.silver, state.reputation], [START_SILVER + 855, 100], 'Hand-worked bazaar recovery ledger');
+  equal(game.buildSummaryText().split('\n'), [
+    'EA-NASIR SIMULATION RUN',
+    'Market: Ancient Bazaar',
+    'Stated Philosophy: Reputation Builder',
+    'Revealed Strategy: Pure Basic QA',
+    '',
+    '-- FINAL LEDGER --',
+    'Final Silver: ' + (START_SILVER + 855),
+    'Final Reputation: 100',
+    'Defective Shipments: 1 / 10',
+    'Additional Penalties: 0',
+    'Buyers Served: 10 ' + game.buyerInfo('guild').label,
+    '',
+    `You finished with ${START_SILVER + 855} silver. With the same buyers and QA choices, fresh rolls average ${refExpected('weak', state.history)} silver.`,
+    'Key Lesson Triggered: "Bayesian updating in practice"',
+  ], 'Copied summary for the bazaar recovery');
 
-function preview(market, rep, qa) {
-  start(market).reputation = rep;
-  game.qa = qa;
-  game.elements = {};
-  for (const id of ['pre-revenue', 'pre-qa-cost', 'pre-net']) game.elements[id] = { textContent: '', className: '' };
-  game.updatePreSendSummary();
-  const el = game.elements;
-  return [el['pre-revenue'].textContent, el['pre-qa-cost'].textContent,
-    el['pre-net'].textContent, el['pre-net'].className];
+  // Skill vs. luck panel for the same season.
+  const panel = { innerHTML: '' };
+  const getById = game.document.getElementById;
+  game.document.getElementById = id => (id === 'db-skill-luck' ? panel : null);
+  const render = expected => { game.renderSkillVsLuck(expected); return panel.innerHTML; };
+  const expected = refExpected('weak', state.history);
+  const shown = render(expected);
+  ok(shown.includes(`<strong id="db-expected-silver">${expected}</strong>`) &&
+     shown.includes(`You finished with <strong>${state.silver} silver</strong>`),
+    'Skill vs. luck shows the expected and realized silver');
+  // 0.40 + 9 x 0.20 = 2.2 expected defects.
+  ok(shown.includes('about <strong>2.2</strong> defective shipments in 10 rounds') &&
+     shown.includes('You had <strong>1</strong>.'), 'Skill vs. luck compares expected and actual defects');
+  ok(render(state.silver).includes('matched the average to the nearest silver'), 'Zero gap reads as a match');
+  ok(render(state.silver - 12).includes('<strong>12 silver above the average</strong>'), 'Positive gap reads as above');
+  ok(render(state.silver + 12).includes('<strong>12 silver below the average</strong>'), 'Negative gap reads as below');
+  game.document.getElementById = getById;
+
+  // Mixed buyers are counted in the order first served; no stated philosophy line.
+  season('weak', alternate('strict', 'palace', 'none', 'foreign'));
+  const lines = game.buildSummaryText().split('\n');
+  equal([lines[2], lines[9]],
+    ['Revealed Strategy: Pure No QA',
+     'Buyers Served: 5 ' + game.buyerInfo('palace').label + ', 5 ' + game.buyerInfo('foreign').label],
+    'Summary without a stated philosophy lists both buyers');
 }
 
-for (const [market, rep, qa, shown] of [
-  ['weak', 70, 'none', ['+100 ◆', '−0 ◆', '+100 ◆', 'positive']],
-  ['weak', 70, 'basic', ['+100 ◆', '−10 ◆', '+90 ◆', 'positive']],
-  ['weak', 39, 'strict', ['+75 ◆', '−25 ◆', '+50 ◆', 'positive']],
-  ['strong', 40, 'strict', ['+100 ◆', '−25 ◆', '+75 ◆', 'positive']],
-  ['strong', 39, 'basic', ['+90 ◆', '−10 ◆', '+80 ◆', 'positive']],
-  ['strong', 39, null, ['+90 ◆', '−10 ◆', '+80 ◆', 'positive']], // nothing selected: Basic QA
-]) {
-  equal(preview(market, rep, qa), shown, `${market} preview at reputation ${rep} with ${qa}`);
-}
-game.qa = undefined;
-
-// ── Expected value of the strategy played ────────────────────
-// Worked by hand from INSTITUTIONS and QA_OPTIONS with midpoint refunds and
-// lawsuit costs (bazaar 45 and 50, corporate 60 and 200). Reputation follows
-// the expected change each round, not the realized one, and sets the tier.
-function playQA(market, choices, defectRound) {
-  const state = start(market);
-  choices.forEach((qa, i) => {
-    if (i > 0) game.nextRound();
-    if (i === defectRound) ship(qa, 0.01, 0, 0.01, 0); // 30 refund, 30 lawsuit in the bazaar
-    else ship(qa, 0.99, 0, 0, 0);
-  });
-  return state;
-}
-const ten = qa => Array(10).fill(qa);
-
-for (const [market, choices, expected, why] of [
-  // Expected reputation +6.00 at medium, +6.32 once above 80 from round 3.
-  // 200 + 2 × (75 − 2.2875) + 8 × (75 − 2.2625) = 927.325.
-  ['weak', ten('strict'), 927, 'bazaar strict QA reaches the high tier in round 3'],
-  // Reputation falls 8 a round to 38 after four rounds, then 15.68 a round and
-  // clamps at 0. 200 + 4 × (100 − 18.3) + 6 × (75 − 18.6) = 865.2.
-  ['weak', ten('none'), 865, 'bazaar no QA prices six rounds at the low-reputation 75'],
-  // Five no-QA rounds leave reputation at 22.32; strict QA then adds 5.04 a
-  // round and lifts it back to 42.48 for round 10.
-  // 200 + 4 × 81.7 + 56.4 + 4 × 47.675 + 72.7125 = 846.6125.
-  ['weak', ten('none').fill('strict', 5), 847, 'bazaar recovery to the medium tier in round 10'],
-  // Reputation gains 1.225 a round: 79.8 at the start of round 9 is still
-  // medium, 81.025 in round 10 is high. 200 + 9 × (75 − 4) + (75 − 3.2) = 910.8.
-  ['strong', ten('strict'), 911, 'corporate strict QA reaches the high tier only in round 10'],
-  // Reputation loses 0.7 a round and stays medium. 200 + 10 × (100 − 32) = 880.
-  ['strong', ten('none'), 880, 'corporate no QA keeps full revenue'],
-]) {
-  playQA(market, choices);
-  equal(game.computeExpectedValue(), expected, why);
-}
-equal(playQA('weak', ten('strict'), 0) && game.computeExpectedValue(), 927,
-  'Expected value ignores a realized defect and lawsuit');
-
-// ── End-of-game totals ───────────────────────────────────────
-// Bazaar, strict QA throughout, defective in round 1 with a 30 refund and a
-// 30 lawsuit (round profit 15, reputation 70 → 38). Round 2 sells at 75
-// (profit 50), then eight rounds at 100 (profit 75). 200 + 15 + 50 + 600 = 865.
-// Reputation climbs 8 a round from 38 and clamps at 100.
-const final = playQA('weak', ten('strict'), 0);
-final.personalityType = 'minimizer';
-equal([final.silver, final.reputation, final.defectiveShipments, final.lawsuits],
-  [865, 100, 1, 1], 'Final ledger after one defect and lawsuit');
-const summary = game.buildSummaryText().split('\n');
-equal(summary.slice(0, -1), [
-  'EA-NASIR SIMULATION RUN',
-  'Market: Ancient Bazaar',
-  'Stated Philosophy: Risk Minimizer',
-  'Revealed Strategy: Pure Strict QA (dominated in this regime)',
-  '',
-  '-- FINAL LEDGER --',
-  'Final Silver: 865',
-  'Final Reputation: 100',
-  'Defective Shipments: 1 / 10',
-  'Lawsuits Filed: 1',
-  '',
-  'Skill vs. Luck: You finished at 865 (Expected Value was 927).',
-], 'Copied summary reports the final ledger and expected value');
-equal(/^Key Lesson Triggered: ".+"$/.test(summary.at(-1)), true, 'Summary ends with a lesson title');
-
-// A defect without a lawsuit counts as a defective shipment only.
-// Bazaar basic QA: 100 revenue - 10 QA - 30 refund = 60 profit.
-const noSuit = start('weak');
-ship('basic', 0.01, 0, 0.5, 0);
-equal([noSuit.silver, noSuit.defectiveShipments, noSuit.lawsuits], [260, 1, 0],
-  'Defect without a lawsuit');
-const noSuitLines = game.buildSummaryText().split('\n');
-equal([noSuitLines.includes('Defective Shipments: 1 / 10'), noSuitLines.includes('Lawsuits Filed: 0'),
-  noSuitLines.includes('Final Silver: 260')], [true, true, true],
-  'Summary counts defects and lawsuits separately');
-playQA('weak', ten('strict'), 0); // restore the 865-silver run for the skill-vs-luck checks
-
-// Skill vs. luck: a gap under 15 silver either way is a fair sample.
-function skillVsLuck(expected) {
-  game.elements = { 'db-skill-luck': { innerHTML: '' } };
-  game.renderSkillVsLuck(expected);
-  return game.elements['db-skill-luck'].innerHTML;
-}
-for (const [expected, phrase] of [
-  [851, 'this run was a fair sample'],
-  [879, 'this run was a fair sample'],
-  [850, '<strong>+15</strong> silver above'],
-  [880, '<strong>-15</strong> silver below'],
-  [927, '<strong>-62</strong> silver below'],
-]) {
-  const text = skillVsLuck(expected);
-  equal([text.includes(phrase), text.includes(`expected value of <strong>${expected} ◆</strong>`),
-    text.includes('You finished at <strong>865 ◆</strong>')], [true, true, true],
-    `Skill vs. luck at an expected value of ${expected}`);
+// ── Shipment preview ──
+{
+  const els = {};
+  const fake = () => {
+    const classes = new Set();
+    return { textContent: '', className: '', classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), has: c => classes.has(c) } };
+  };
+  const getById = game.document.getElementById, query = game.document.querySelector;
+  game.document.getElementById = id => (els[id] ??= fake());
+  for (const [market, buyer, rep, qa, shown, why] of [
+    // Palace at 70: 100 x 1.25 = 125, Strict costs 25.
+    ['weak', 'palace', 70, 'strict', ['+125 ◆', '−25 ◆', '+100 ◆', 'positive', '5%', true], 'bazaar palace at full price'],
+    // Foreign at 30: low-reputation 75 x 0.9 = 67.5, rounded to 68.
+    ['weak', 'foreign', 30, 'none', ['+68 ◆', '−0 ◆', '+68 ◆', 'positive', '40%', false], 'bazaar foreigner below 40'],
+    // Regulated at 39: 90 x 1.1 = 99.
+    ['strong', 'temple', 39, 'strict', ['+99 ◆', '−25 ◆', '+74 ◆', 'positive', '5%', false], 'corporate regulated buyer below 40'],
+    // Networked at exactly 40 is medium; nothing selected means Basic QA.
+    ['strong', 'guild', 40, null, ['+100 ◆', '−10 ◆', '+90 ◆', 'positive', '20%', true], 'corporate default Basic QA at 40'],
+  ]) {
+    start(market, [buyer]).reputation = rep;
+    game.document.querySelector = sel =>
+      (sel.startsWith('#qa-selector') && qa ? { dataset: { value: qa } } : query(sel));
+    game.updatePreSendSummary();
+    equal([els['pre-revenue'].textContent, els['pre-qa-cost'].textContent, els['pre-net'].textContent,
+      els['pre-net'].className, els['pre-defect'].textContent, els['pre-low-note'].classList.has('hidden')],
+      shown, 'Preview: ' + why);
+  }
+  game.document.getElementById = getById;
+  game.document.querySelector = query;
 }
 
-// Each defect costs base drop x market speed x the current tier's complaint
-// multiplier, rounded; a good shipment gains base gain x speed. Both clamp to 0-100.
-// Weak: 16 x 2 x (0.8, 1.0, 1.6) = 25.6, 32, 51.2; gain 4 x 2 = 8.
-// Strong: 8 x 0.5 x (0.9, 1.0, 1.2) = 3.6, 4, 4.8; gain 3 x 0.5 = 1.5.
-for (const [market, rep, drop, after] of [
-  ['weak', 90, -26, 64], ['weak', 60, -32, 28], ['weak', 30, -51, 0],
-  ['strong', 90, -4, 86], ['strong', 60, -4, 56], ['strong', 30, -5, 25],
-]) {
-  start(market).reputation = rep;
-  const record = ship('none', 0, 0, 0.999, 0);
-  equal([record.isDefective, record.lawsuitFiled, record.repChange, record.repAfter],
-    [true, false, drop, after], market + ' defect drop at reputation ' + rep);
-}
-for (const [market, rep, gain, after] of [
-  ['weak', 70, 8, 78], ['weak', 95, 8, 100], ['strong', 70, 2, 72], ['strong', 99, 2, 100],
-]) {
-  start(market).reputation = rep;
-  const record = ship('strict', 0.9, 0, 0, 0);
-  equal([record.repChange, record.repAfter], [gain, after],
-    market + ' good shipment gain at reputation ' + rep);
-}
-
-// Debrief classification and key lesson. Each plan entry is [QA, defective];
-// defects draw the lowest refund and no lawsuit.
-function play(market, plan, personality) {
-  const state = start(market);
-  state.personalityType = personality || null;
-  plan.forEach(([qa, defective], i) => {
-    if (i > 0) game.nextRound();
-    ship(qa, defective ? 0 : 0.9, 0, 0.999, 0);
-  });
-  const cls = game.classifyRevealedStrategy();
-  const lesson = game.selectKeyLesson(cls, game.computeStrategyComparison());
-  return [[cls.counts.none, cls.counts.basic, cls.counts.strict], cls.dominant,
-    cls.cautionIndex, cls.adaptive, cls.isStatic, cls.exAnteOptimal,
-    Boolean(cls.statedRevealedGap), lesson];
-}
-const rounds = (qa, n, defective = false) => Array.from({ length: n }, () => [qa, defective]);
-
-for (const [label, market, plan, personality, expected] of [
-  // Caution index is the mean of none = 0, basic = 1, strict = 2.
-  ['Ten clean No QA rounds in the bazaar', 'weak', rounds('none', 10), null,
-    [[10, 0, 0], 'none', 0, false, true, false, false, 'luckyWeak']],
-  // 70 - 32 = 38 after round 1 counts as a collapse even after recovering.
-  ['An early dip below 40 in the bazaar', 'weak', [['none', true], ...rounds('none', 9)], null,
-    [[10, 0, 0], 'none', 0, false, true, false, false, 'deathSpiral']],
-  // Raising QA without a prior defect is not adaptive; 4 of 10 is under half.
-  ['Four-three-three split', 'weak',
-    [...rounds('none', 4), ...rounds('basic', 3), ...rounds('strict', 3)], 'maximizer',
-    [[4, 3, 3], 'mixed', 0.9, false, false, false, false, 'wrongRegime']],
-  ['Raising QA right after a defect', 'weak', [['none', true], ...rounds('basic', 9)], null,
-    [[1, 9, 0], 'basic', 0.9, true, false, true, false, 'bayesian']],
-  // The raise to Strict comes after a clean round, so it is not adaptive.
-  ['Raising QA only after a clean round', 'strong',
-    [['basic', true], ['basic', false], ...rounds('strict', 8)], null,
-    [[0, 2, 8], 'strict', 1.8, false, false, false, false, 'overInsurance']],
-  // A caution index of exactly 1.3 is not high caution.
-  ['Minimizer who mostly chose Basic', 'weak',
-    [...rounds('basic', 7), ...rounds('strict', 3)], 'minimizer',
-    [[0, 7, 3], 'basic', 1.3, false, false, true, true, 'statedVsRevealed']],
-  ['Builder who mostly chose Basic', 'weak',
-    [...rounds('basic', 7), ...rounds('strict', 3)], 'builder',
-    [[0, 7, 3], 'basic', 1.3, false, false, true, false, 'internalized']],
-  ['Ten Basic rounds in the bazaar', 'weak', rounds('basic', 10), 'minimizer',
-    [[0, 10, 0], 'basic', 1, false, true, true, true, 'staticStrategy']],
-  ['Ten Strict rounds in the bazaar', 'weak', rounds('strict', 10), null,
-    [[0, 0, 10], 'strict', 2, false, true, false, false, 'reputationAsCapital']],
-  ['Ten clean No QA rounds in court', 'strong', rounds('none', 10), null,
-    [[10, 0, 0], 'none', 0, false, true, false, false, 'luckyBinary']],
-]) {
-  equal(play(market, plan, personality), expected, label);
-}
-
+for (const note of inert) console.log('Note: ' + note);
 console.log(checks + ' model checks passed');
