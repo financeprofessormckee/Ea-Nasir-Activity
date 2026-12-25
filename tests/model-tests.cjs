@@ -438,7 +438,7 @@ for (const [label, plan, aware, lessons] of [
   const { state } = season('weak', [['none', 'guild', true, false], ...same10('basic', 'guild').slice(1)], 'builder');
   equal([state.silver, state.reputation], [START_SILVER + 855, 100], 'Hand-worked bazaar recovery ledger');
   equal(game.buildSummaryText().split('\n'), [
-    'EA-NASIR SIMULATION RUN',
+    'CUNEIFORM CAPITALISM SIMULATION RUN',
     'Market: Ancient Bazaar',
     'Stated Philosophy: Reputation Builder',
     'Revealed Strategy: Pure Basic QA',
@@ -510,6 +510,488 @@ for (const [label, plan, aware, lessons] of [
   }
   game.document.getElementById = getById;
   game.document.querySelector = query;
+}
+
+// ── Strategy labels and lessons at their cutoffs ──
+{
+  const labels = vm.runInContext('STRATEGY_LABEL', game);
+  const clean = (qa, n) => same10(qa, 'guild').slice(0, n);
+  const defect = qa => [qa, 'guild', true, false];
+  for (const [label, market, plan, personality, shape, lessons] of [
+    // No level reaches 5 of the 10 rounds. Caution is (4 x 0 + 3 x 1 + 3 x 2) / 10 = 0.9.
+    ['Four-three-three split', 'weak', [...clean('none', 4), ...clean('basic', 3), ...clean('strict', 3)],
+      'maximizer', ['mixed', 0.9, false], ['wrongRegime']],
+    // A caution index of 0.7 is not low and 1.3 is not high, but 1.4 is.
+    ['Three None and seven Basic', 'weak', [...clean('none', 3), ...clean('basic', 7)],
+      null, ['basic', 0.7, false], ['internalized']],
+    ['Seven Basic and three Strict', 'weak', [...clean('basic', 7), ...clean('strict', 3)],
+      'minimizer', ['basic', 1.3, false], ['statedVsRevealed', 'internalized']],
+    // Raising QA after a clean round is not adaptive, whatever happened earlier.
+    ['A defect, then a raise after clean rounds', 'strong',
+      [defect('basic'), ...clean('basic', 1), ...clean('none', 2), ...clean('strict', 6)],
+      null, ['strict', 1.4, false], ['overInsurance', 'wrongRegime']],
+    // 70 + 10 = 80, and a Merchant defect there takes 40. A low of exactly 40 is not a collapse.
+    ['A fall to exactly 40', 'weak', [...clean('none', 1), defect('none'), ...clean('none', 8)],
+      null, ['none', 0, false], ['luckyWeak', 'staticStrategy', 'wrongRegime']],
+  ]) {
+    const { cls, lessons: got } = season(market, plan, personality);
+    equal([cls.dominant, cls.cautionIndex, cls.adaptive, got], [...shape, lessons], label);
+    ok(game.buildSummaryText().includes(labels[shape[0]]), label + ' in the copied summary');
+  }
+}
+
+// ── The orders a season deals, and the best fixed rule against them ──
+// The "Best fixed choice on average" badge and two lessons rest on the constant EX_ANTE_OPTIMAL.
+// Deal 50 seasons with the game's own shuffle (seeded, so always the same ones) and average each
+// rule's expected silver, which is checked against every defect path above.
+{
+  const claimed = vm.runInContext('EX_ANTE_OPTIMAL', game);
+  const texts = vm.runInContext('FLAVOR_TEXTS', game);
+  let seed = 1;
+  for (const market of ['weak', 'strong']) {
+    const state = start(market);
+    const { general, finale } = texts[market];
+    game.Math.random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const seasons = Array.from({ length: 50 }, () => game.drawCustomerOrder(market));
+    ok(seasons.every(orders => new Set(orders).size === ROUNDS && finale.includes(orders.at(-1)) &&
+      ['palace', 'foreign'].every(type => orders.slice(0, -1).some(o => o.type === type))),
+      market + ' seasons repeat no order, meet both extremes and end on a closing order');
+    equal(new Set(seasons.flat()).size, general.length + finale.length, market + ' seasons use every order sooner or later');
+    const average = qaKey => seasons.reduce((sum, orders) => {
+      state.history = orders.map(o => ({ qaKey, buyerType: o.type }));
+      return sum + game.computeExpectedValue() / seasons.length;
+    }, 0);
+    const [best] = Object.keys(QA).map(qa => ({ qa, silver: average(qa) })).sort((a, b) => b.silver - a.silver);
+    equal(best.qa, claimed[market], market + ' best fixed choice on average');
+  }
+}
+
+// ── A stand-in for the page ──
+// The checks above switch the four screen functions off. From here on game.js runs with them on,
+// against the ids, buttons and option cards of index.html. Pressing a button runs the onclick
+// written there, so a renamed id or handler fails here as it would in class. The checks compare
+// figures and structure, not sentences, so rewording a sentence does not break them.
+const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+const script = fs.readFileSync(path.join(__dirname, '../game.js'), 'utf8');
+
+class Element {
+  constructor(tag, markup = '') {
+    this.tag = tag;
+    this.nodes = [];
+    this.style = {};
+    this.attributes = {};
+    for (const [, name, value = ''] of markup.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) this.attributes[name] = value;
+    this.className = this.attributes.class ?? '';
+    this.dataset = { value: this.attributes['data-value'] };
+  }
+  get classList() {
+    const contains = name => this.className.split(' ').includes(name);
+    const toggle = (name, on = !contains(name)) => {
+      this.className = this.className.split(' ').filter(c => c && c !== name).concat(on ? name : []).join(' ');
+    };
+    return { contains, toggle, add: name => toggle(name, true), remove: name => toggle(name, false) };
+  }
+  get textContent() { return this.nodes.map(n => (n instanceof Element ? n.textContent : n)).join(''); }
+  set textContent(text) { this.nodes = [String(text)]; }
+  set innerHTML(markup) {
+    this.nodes = [];
+    const open = [this];
+    for (const [, end, tag, attributes, text] of markup.matchAll(/<(\/?)(\w+)([^>]*)>([^<]*)/g)) {
+      if (end) open.pop();
+      else {
+        const child = open.at(-1).appendChild(new Element(tag, attributes));
+        if (!['br', 'hr', 'img', 'link', 'meta'].includes(tag)) open.push(child);
+      }
+      open.at(-1).nodes.push(text);
+    }
+  }
+  appendChild(child) { child.parent = this; this.nodes.push(child); return child; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  querySelectorAll(selector) { // understands '.class.class' and '#id .class.class'
+    const [, id, classes] = selector.match(/^(?:#([\w-]+) )?\.([\w.-]+)$/) ?? [];
+    if (!classes) return [];
+    const scope = id ? inside(this).find(el => el.attributes.id === id) : this;
+    return inside(scope).filter(el => classes.split('.').every(name => el.classList.contains(name)));
+  }
+  focus() {}
+}
+const inside = el => el.nodes.flatMap(n => (n instanceof Element ? [n, ...inside(n)] : []));
+const shown = el => !el || (!el.hidden && el.style.display !== 'none' && !el.classList.contains('hidden') &&
+  (!el.classList.contains('screen') || el.classList.contains('active')) && shown(el.parent));
+// The text a student can see in an element: like textContent, without the hidden parts.
+const visible = el => (shown(el) ? el.nodes.map(n => (n instanceof Element ? visible(n) : n)).join('') : '');
+const words = el => visible(el).replace(/\s+/g, ' ').trim();
+
+// Opens index.html in a new browser tab. `saves` plays the part of localStorage.
+function openPage(saves = new Map()) {
+  const root = new Element('document');
+  root.innerHTML = html;
+  const ids = new Map(inside(root).map(el => [el.attributes.id, el]));
+  const onLoad = [];
+  const tab = vm.createContext({
+    document: {
+      getElementById: id => ids.get(id) ?? null,
+      querySelector: selector => root.querySelectorAll(selector)[0] ?? null,
+      querySelectorAll: selector => root.querySelectorAll(selector),
+      createElement: tag => new Element(tag),
+      createElementNS: (namespace, tag) => new Element(tag),
+      addEventListener(type, run) { if (type === 'DOMContentLoaded') onLoad.push(run); },
+    },
+    window: { scrollTo() {} },
+    localStorage: { getItem: key => saves.get(key) ?? null, setItem(key, value) { saves.set(key, value); } },
+    Math: Object.create(Math),
+  });
+  vm.runInContext(script, tab);
+  onLoad.forEach(run => run());
+  return {
+    tab,
+    get state() { return vm.runInContext('state', tab); },
+    element: id => ids.get(id),
+    text: id => words(ids.get(id)),
+    everything: () => words(root),
+    choose: value => vm.runInContext(inside(root).find(el => el.dataset.value === value).attributes.onclick, tab),
+    press(onclick) { // whatever the button's label says
+      assert.ok(inside(root).some(el => el.tag === 'button' && el.attributes.onclick === onclick && shown(el)), 'A visible button runs ' + onclick);
+      vm.runInContext(onclick, tab);
+    },
+  };
+}
+
+// Starts a game in which every order comes from the same kind of buyer.
+const SAME_ORDER = 'Ten of the same.';
+function begin(page, market, type) {
+  page.tab.drawCustomerOrder = () => Array(ROUNDS).fill({ type, text: SAME_ORDER });
+  page.choose(market);
+  page.press('startGame()');
+}
+function send(page, rolls) {
+  const left = [...rolls];
+  page.tab.Math.random = () => left.shift();
+  page.press('sendShipment()');
+}
+
+// Figures as a student reads them, with their signs. A hidden row gives none.
+const signed = n => (n < 0 ? '' : '+') + n;
+const figuresIn = text => (text.replaceAll('−', '-').match(/[+-]?\d+(\.\d+)?%?/g) ?? []).join(' ');
+const figures = (page, ...ids) => ids.map(id => figuresIn(page.text(id))).filter(Boolean).join(' ');
+const numbers = text => (text.match(/\d+(\.\d+)?/g) ?? []).map(Number);
+const resultScreen = page => ({
+  rows: figures(page, 'ld-revenue', 'ld-rev-penalty', 'ld-qa-cost', 'ld-refund', 'ld-lawsuit'),
+  profit: figures(page, 'ld-total'),
+  reputation: figures(page, 'rep-before', 'rep-after', 'rep-delta'),
+});
+// One line per row: its highlights and badges, then defects, final silver and final reputation.
+const whatIfTable = page => inside(page.element('db-strategy-table')).filter(el => el.tag === 'tr').slice(1).map(row => {
+  const [, ...cells] = inside(row).filter(el => el.tag === 'td');
+  const badges = row.querySelectorAll('.badge').map(badge => badge.className.replace('badge ', ''));
+  return [row.className, ...badges, ...cells.map(cell => figuresIn(words(cell)))].filter(Boolean).join(' ');
+});
+
+// ── One Bazaar season, worked by hand ──
+// Ten Merchant orders. A sale brings 100, less 25 while reputation is below 40. The refund rolls
+// 0.5 and 0.999 over 30-60 come to 45 and 60; a claim roll of 0 over 30-70 comes to 30. A clean
+// delivery adds 4 x 2 x 1.25 = 10 reputation. A defect at 70 takes 16 x 2 x 1.25 = 40, and below 40
+// it takes 64, but reputation stops at 0.
+const BY_HAND = [
+  // QA, rolls (defect, refund, claim, claim cost), rows on the result screen, their sum, reputation after
+  ['none',   [0.30, 0.5, 0.9, 0], '+100 0 -45', 55, 30],
+  ['none',   [0.10, 0.5, 0.9, 0], '+100 -25 0 -45', 30, 0],
+  ['basic',  [0.04, 0.999, 0, 0], '+100 -25 -10 -60 -30', -25, 0],
+  ['basic',  [0.50, 0, 0, 0], '+100 -25 -10', 65, 10],
+  ['strict', [0.50, 0, 0, 0], '+100 -25 -25', 50, 20],
+  ['strict', [0.50, 0, 0, 0], '+100 -25 -25', 50, 30],
+  ['strict', [0.50, 0, 0, 0], '+100 -25 -25', 50, 40],
+  ['strict', [0.50, 0, 0, 0], '+100 -25', 75, 50],
+  ['strict', [0.50, 0, 0, 0], '+100 -25', 75, 60],
+  ['strict', [0.50, 0, 0, 0], '+100 -25', 75, 70],
+];
+
+// Plays that season through the page's buttons and collects every word on every screen. With
+// `reopen`, the tab is closed and the saved game resumed before each button.
+function playByHand(saves, reopen) {
+  let page = openPage(saves), silver = START_SILVER, reputation = START_REP;
+  const screens = [], nextLabels = [];
+  const arrive = () => {
+    if (reopen) {
+      page = openPage(saves);
+      page.press('resumeGame()');
+    }
+    screens.push(page.everything());
+  };
+  page.choose('maximizer');
+  begin(page, 'weak', 'guild');
+  BY_HAND.forEach(([qa, rolls, rows, profit, after], i) => {
+    arrive();
+    const history = page.text('sparkline-wrap-round') ? page.element('sparkline-round').nodes.length : 0;
+    equal([figures(page, 'round-num', 'stat-silver', 'stat-rep'), page.element('progress-fill').style.width, page.element('qa-primer').open, history],
+      [`${i + 1} ${silver} ${reputation}`, i * 10 + '%', i === 0, i], `Round ${i + 1}: status, progress, open QA help, profit history`);
+    page.choose(qa);
+    send(page, rolls);
+    arrive();
+    equal(resultScreen(page), { rows, profit: signed(profit), reputation: `${reputation} ${after} ${signed(after - reputation)}` },
+      `Round ${i + 1} result`);
+    const marked = page.element('sparkline-outcome').nodes.findIndex(bar => bar.classList.contains('current'));
+    equal([page.text('outcome-round'), marked], [String(i + 1), i], `Round ${i + 1} is named, and marked in the profit history`);
+    nextLabels.push(page.text('btn-next'));
+    silver += profit;
+    reputation = after;
+    page.press('nextRound()');
+  });
+  equal(nextLabels.map(label => label === nextLabels[0]), BY_HAND.map((_, i) => i < ROUNDS - 1), 'Only the last round\'s button reads differently');
+  screens.push(page.everything());
+  return { page, screens };
+}
+
+const { page: ledger, screens } = playByHand(new Map());
+equal([ledger.text('debrief-inst-name'), figures(ledger, 'db-silver', 'db-rep', 'db-defects', 'db-lawsuits')],
+  [INST.weak.name, '700 70 3 10 1'], 'Final silver, reputation, defects of 10, and penalties');
+ok(ledger.element('db-silver').classList.contains('positive'), 'Ending above the opening 200 shows as a gain');
+// The same rolls under each fixed rule. No QA fails rounds 1-3 like the student: 55 + 30 - 15, then
+// 4 x 75 and 3 x 100. Basic passes round 1: 90 + 45 + 0, then 4 x 65 and 3 x 90. Strict fails only
+// round 3, at reputation 90: 75 + 75 - 15, then 7 x 75. Each adds the opening 200.
+equal(whatIfTable(ledger), [
+  'best-silver badge-run 3 870 70',
+  'ex-ante-optimal badge-ev 2 865 70',
+  '1 860 100',
+  'your-row 3 700 70',
+], 'What-if table: No QA, Basic, Strict, and the student');
+// Averaging all 1,024 ways the ten defect rolls can fall, as refExpected does above, gives 909.4
+// silver, 209 more than this season. These choices average 2 x 0.40 + 2 x 0.20 + 6 x 0.05 = 1.5
+// defects in 10 rounds, and this season had 3.
+equal(figures(ledger, 'db-skill-luck'), '909 700 209 1.5 10 3', 'Skill vs. luck');
+// (2 x 0 + 2 x 1 + 6 x 2) / 10 = 1.4 on the caution index, from 2 No QA, 2 Basic and 6 Strict.
+const revealed = numbers(ledger.text('db-revealed'));
+equal([revealed[0], ...revealed.slice(-3)], [1.4, 2, 2, 6], 'Caution index and QA mix');
+const TYPE_NAMES = vm.runInContext('PERSONALITY_LABELS', game);
+const typesNamed = page => page.text('db-personality').match(new RegExp(Object.values(TYPE_NAMES).join('|'), 'g'));
+equal(typesNamed(ledger), [TYPE_NAMES.maximizer, TYPE_NAMES.minimizer], 'A stated maximizer who played as a minimizer');
+// Reputation first reached 0 in round 2, and round 3 was the worst.
+const [recap] = ledger.element('db-insights').querySelectorAll('.lesson-recap').map(words);
+equal(figuresIn(recap), '3 1.5 1 0 2 3 -25', 'Recap: defects, their average, penalties, lowest reputation and worst round');
+ok(recap.includes(BUYERS.guild.weak.label), 'Recap names the buyer in the worst round');
+
+// The charts name every value for screen readers. They space the rounds evenly and draw the values
+// and the reference lines on one scale, inside the frame. The silver axis runs from 200 to 700 plus a
+// tenth of that range at each end: 150 to 750.
+const near = (a, b) => Math.abs(a - b) < 1e-6;
+for (const [id, values, references, axis] of [
+  ['db-chart-silver', [200, 255, 285, 260, 325, 375, 425, 475, 550, 625, 700], [200], '750 150 5 10 700'],
+  ['db-chart-rep', [70, 30, 0, 0, 10, 20, 30, 40, 50, 60, 70], [80, 40], '100 0 80 40 5 10 70'],
+]) {
+  const [svg, ...parts] = inside(ledger.element(id));
+  equal(numbers(svg.attributes['aria-label']), values.flatMap((v, i) => (i ? [i, v] : [v])), id + ' label: start, then each round');
+  equal(figuresIn(parts.filter(el => el.tag === 'text').map(words).join(' ')), axis, id + ' axis, rounds and last value');
+  const points = parts.find(el => el.tag === 'polyline').attributes.points.split(' ').map(p => p.split(',').map(Number));
+  const lines = parts.filter(el => el.attributes.class === 'trend-ref').map(el => Number(el.attributes.y1));
+  const heights = [...values.map((v, i) => [v, points[i][1]]), ...references.map((v, i) => [v, lines[i]])];
+  heights.sort((a, b) => a[0] - b[0]);
+  const [[low, bottom], [high, top]] = [heights[0], heights.at(-1)];
+  ok(top < bottom && heights.every(([v, y]) => near(y, bottom + (top - bottom) * (v - low) / (high - low))), id + ' scale');
+  const [, , width, height] = svg.attributes.viewBox.split(' ').map(Number);
+  ok(points.every(([x, y], i) => near(x - points[0][0], i * (points[1][0] - points[0][0])) &&
+    x > 0 && x < width && y > 0 && y < height), id + ' spacing');
+}
+{
+  const profits = BY_HAND.map(([, , , profit]) => profit);
+  const chart = ledger.element('sparkline-debrief');
+  equal(figuresIn(chart.attributes['aria-label']), profits.map((p, i) => `${i + 1} ${signed(p)}`).join(' '), 'Profit bars label');
+  // The tallest bar is 75 silver. Heights are whole pixels, so allow one silver either way.
+  const heights = chart.nodes.map(bar => parseFloat(bar.style.height));
+  ok(chart.nodes.every((bar, i) => bar.classList.contains('negative') === profits[i] < 0 &&
+    Math.abs(heights[i] / Math.max(...heights) * 75 - Math.abs(profits[i])) < 1), 'Profit bars are in proportion, with losses marked');
+}
+
+// ── Every market, buyer and tier: the order, the result and the explanation agree ──
+// The expected figures come from the reference model at the top of this file.
+const TIER_NAMES = vm.runInContext('TIER_LABEL', game), CROSSINGS = vm.runInContext('TIER_CHANGE', game);
+const ODDS = vm.runInContext('DEFECT_ODDS', game);
+for (const market of ['weak', 'strong']) {
+  for (const type of TYPES) {
+    const page = openPage();
+    begin(page, market, type);
+    const info = BUYERS[type][market];
+    const [least, most] = INST[market].refundRange.map(amount => Math.round(amount * mult(type, market).refund));
+    for (const rep of [0, 20, 39, 40, 70, 80, 81, 96, 100]) {
+      for (const [what, rolls] of [['clean', [0.5, 0, 0, 0]], ['defect', [0, 0, 0.999, 0]], ['legal', [0, 0.999, 0, 0.999]]]) {
+        const label = [market, type, 'at', rep, what].join(' ');
+        const o = refOutcome(market, type, 'basic', rep, rolls);
+        const cut = revenueOf(market, type, 'high') - o.revenue;
+        const odds = Number((100 * chanceOf(market, type, tierOf(rep))).toFixed(3)) + '%';
+        const after = clampRep(rep + o.repChange), change = after - rep;
+        const [from, to] = [tierOf(rep), tierOf(after)];
+
+        Object.assign(page.state, { reputation: rep, round: 1, history: [] });
+        page.tab.renderRoundScreen();
+        page.tab.showScreen('screen-round');
+        equal([page.text('inst-badge'), page.text('buyer-label').includes(info.label), page.text('buyer-desc'), page.text('flavor-text'),
+          page.text('stat-rep-tier'), figures(page, 'buyer-refund', 'buyer-penalty')],
+          [INST[market].name, true, info.desc, SAME_ORDER, TIER_NAMES[from], `${least} ${most} ${odds}`], label + ': order');
+
+        send(page, rolls);
+        equal({
+          ...resultScreen(page),
+          banner: page.element('outcome-banner').classList.contains('outcome-bad'),
+          buyer: [page.text('outcome-buyer-label').includes(info.label), page.text('outcome-sub')],
+          penalty: [page.text('ld-lawsuit-label'), page.text('lawsuit-title'), figures(page, 'lawsuit-desc')],
+          tier: [page.text('rep-tier-after'), page.element('rep-bar').style.width],
+          gains: ['ld-total', 'rep-delta'].map(id => page.element(id).classList.contains('positive')),
+        }, {
+          rows: [signed(o.revenue + cut), ...(cut ? [-cut] : []), -QA.basic.cost,
+            ...(o.isDefective ? [-o.refund] : []), ...(o.lawsuitFiled ? [-o.lawsuitCost] : [])].join(' '),
+          profit: signed(o.profit),
+          reputation: `${rep} ${after} ${signed(change)}`,
+          banner: o.isDefective,
+          buyer: [true, info.react[what]],
+          penalty: o.lawsuitFiled ? [info.legalLabel, info.legalAlert, String(o.lawsuitCost)] : ['', '', ''],
+          tier: [TIER_NAMES[to], after + '%'],
+          gains: [o.profit >= 0, !o.isDefective],
+        }, label + ': result');
+
+        // "Why this happened": one line for each fact, in this order, giving its figure.
+        const facts = [[ODDS.basic]];
+        if (o.isDefective) facts.push([o.refund], o.lawsuitFiled ? [odds, o.lawsuitCost] : [odds]);
+        if (cut) facts.push([cut]);
+        facts.push(change ? [Math.abs(change)] : [0, 100].includes(after) ? [after] : []);
+        if (from !== to) facts.push([CROSSINGS[from + '>' + to]]);
+        const lines = page.element('outcome-why').nodes.map(words);
+        const gives = (line, fact) => (typeof fact === 'number' ? figuresIn(line).split(' ').includes(String(fact)) : line.includes(fact));
+        ok(lines.length === facts.length && lines.every((line, i) => facts[i].every(fact => gives(line, fact))),
+          `${label}: explanation should give ${JSON.stringify(facts)} but says ${JSON.stringify(lines)}`);
+      }
+    }
+  }
+}
+
+// ── Saved games ──
+// Clean shipments, one after another. The QA choice stays selected from round to round.
+function trade(page, rounds) {
+  for (let i = 0; i < rounds; i++) {
+    send(page, [0.5, 0, 0, 0]);
+    page.press('nextRound()');
+  }
+}
+// What the start page offers: the progress of a game to resume, and results to view in each market.
+const offered = page => [figures(page, 'resume-desc'), ...['btn-ledger-weak', 'btn-ledger-strong'].map(id => shown(page.element(id)))];
+{
+  const [bazaar, corporate] = ["viewSavedLedger('weak')", "viewSavedLedger('strong')"];
+  const saves = new Map();
+  equal(playByHand(saves, true).screens, screens, 'Closing the tab before every button changes nothing a student reads');
+  const blocked = { get() { throw new Error('Access is denied'); }, set() { throw new Error('Access is denied'); } };
+  equal(playByHand(blocked).screens, screens, 'With storage blocked the game still runs to the end');
+  equal(openPage().text('saved-runs'), '', 'A first visit offers no saved games');
+  equal(openPage(new Map([['ea-nasir-save-v1', '{broken']])).text('saved-runs'), '', 'An unreadable save is ignored');
+
+  let page = openPage(saves);
+  equal(offered(page), ['', true, false], 'A finished game leaves its results and nothing to resume');
+  page.press(bazaar);
+  equal(page.everything(), screens.at(-1), 'Saved results read as they did when the game ended');
+  page.press('resetGame()');
+
+  // A corporate season with Basic QA, by a stated Reputation Builder. Each clean Government order earns 120 - 10.
+  page.choose('builder');
+  begin(page, 'strong', 'palace');
+  equal(offered(openPage(saves)), ['0 10', true, false], 'A game is saved as it starts, with 0 of 10 rounds played');
+  trade(page, ROUNDS);
+  page.press('resetGame()');
+  equal(offered(page), ['', true, true], 'Each market keeps its last results');
+  equal(['institution-selector', 'personality-selector'].map(id =>
+    page.element(id).querySelectorAll('.option-card.selected').map(card => card.dataset.value)),
+    [['weak'], []], 'Play Again goes back to the Bazaar, with no philosophy chosen');
+
+  // A second Bazaar season, with No QA. Two rounds in, look at the corporate results, then return.
+  begin(page, 'weak', 'guild');
+  equal(page.text('sparkline-wrap-round'), '', 'A new game starts without the last one\'s profits');
+  page.choose('none');
+  trade(page, 2);
+  page = openPage(saves);
+  equal([offered(page), page.text('resume-desc').includes(INST.weak.name)], [['2 10', true, true], true], 'A Bazaar game in progress is offered');
+  page.press(corporate);
+  equal([page.text('debrief-inst-name'), figures(page, 'db-silver')], [INST.strong.name, String(START_SILVER + 10 * 110)], 'Corporate results');
+  equal(typesNamed(page), [TYPE_NAMES.builder], 'Basic QA every round fits a stated Reputation Builder');
+  const library = vm.runInContext('LESSON_LIBRARY', page.tab);
+  const [first, second] = page.tab.lessonCandidates(page.tab.classifyRevealedStrategy()).map(key => library[key].title);
+  const titles = page.element('db-insights').querySelectorAll('.lesson-title').map(words);
+  ok(titles.length === 2 && titles[0] === first && titles[1].includes(second), 'The two best-fitting lessons, in order');
+  page.press('resetGame()');
+  page.press('resumeGame()');
+  equal(figures(page, 'round-num', 'stat-silver'), `3 ${START_SILVER + 2 * 100}`, 'Looking at old results leaves the game in progress alone');
+  trade(page, ROUNDS - 2);
+
+  // Ten clean sales at 100 each, less 0, 10 or 25 for QA. The student's own row ties with "Skip QA every round".
+  equal(whatIfTable(page), [
+    'best-silver badge-run 0 1200 100',
+    'ex-ante-optimal badge-ev 0 1100 100',
+    '0 950 100',
+    'your-row best-silver badge-run 0 1200 100',
+  ], 'Rows that tie for the most silver are both best');
+  equal(page.text('db-personality-section'), '', 'No stated type, no comparison with it');
+  const newest = page.everything();
+  page.press('resetGame()');
+  equal(offered(page), ['', true, true], 'A finished game is no longer offered for resuming');
+  page.press(bazaar);
+  equal(page.everything(), newest, 'The newest Bazaar results replace the old ones');
+}
+
+// ── Copy Summary, and volatility at its cutoffs ──
+{
+  const usual = ledger.text('btn-copy-summary'), replies = [];
+  for (const allowed of [true, false]) {
+    const copied = [], timers = [];
+    // This clipboard answers at once instead of returning a promise.
+    const writeText = text => ({ then: (done, refused) => (allowed ? done(copied.push(text)) : refused()) });
+    ledger.tab.navigator = { clipboard: { writeText } };
+    ledger.tab.setTimeout = run => timers.push(run);
+    ledger.press('copySummary()');
+    equal(copied, allowed ? [ledger.tab.buildSummaryText()] : [], 'Copy Summary copies the summary checked above, if the browser allows it');
+    replies.push(ledger.text('btn-copy-summary'));
+    timers.forEach(run => run());
+    equal(ledger.text('btn-copy-summary'), usual, 'The button goes back to its usual label');
+  }
+  equal(new Set([usual, ...replies]).size, 3, 'The button says whether copying worked');
+
+  // The season above: profits average 50. Their squared gaps from it, 25 + 400 + 5625 + 225 + 3 x 625,
+  // average 815, and the square root of 815 is 28.5.
+  const volatility = () => inside(ledger.element('db-volatility')).filter(el => el.tag === 'strong').map(el => words(el).split(' ')[0]);
+  equal(volatility(), ['-25', '75', '29', 'moderate'], 'Volatility of the season worked by hand');
+  // Profits that alternate between two amounts have a standard deviation of half their difference.
+  for (const [high, low, level] of [[100, 71, 'low'], [100, 70, 'moderate'], [100, 31, 'moderate'], [100, 30, 'high']]) {
+    ledger.state.history.forEach((round, i) => { round.roundProfit = i % 2 ? high : low; });
+    ledger.tab.renderDebriefScreen();
+    equal(volatility(), [low, high, Math.round((high - low) / 2), level].map(String), `Volatility of ${low} and ${high} in turn`);
+  }
+}
+
+// ── Figures quoted on the page and in the lessons ──
+// If one of these fails after a change to the constants, the sentence needs the new figure.
+{
+  const page = openPage();
+  const percent = qa => Math.round(QA[qa].defectProb * 100);
+  const extra = QA.strict.cost - QA.basic.cost, avoided = QA.basic.defectProb - QA.strict.defectProb;
+  const quotesOnly = (text, allowed, message) => equal(numbers(text).filter(n => !allowed.includes(n)), [], message + ' quotes no other figure');
+  for (const card of page.element('qa-selector').querySelectorAll('.option-card')) {
+    const qa = card.dataset.value, figure = [QA[qa].cost, percent(qa)];
+    equal([numbers(card.textContent), numbers(card.attributes['aria-label'])], [figure, figure],
+      qa + ' card shows the cost and defect chance, on screen and to screen readers');
+  }
+  const help = inside(page.element('qa-primer')).filter(el => el.tag === 'li');
+  Object.keys(QA).forEach((qa, i) => {
+    const [bad, outOf] = numbers(ODDS[qa]);
+    equal(bad / outOf, QA[qa].defectProb, `${qa}: "${ODDS[qa]}" is the defect rate`);
+    // Strict also quotes its extra cost over Basic, and how many rounds it takes to prevent a defect.
+    quotesOnly(help[i].textContent, [bad, outOf, QA[qa].cost, ...(qa === 'strict' ? [extra, Math.round(1 / avoided)] : [])], qa + ' help');
+  });
+  const lessons = vm.runInContext('LESSON_LIBRARY', game), examples = vm.runInContext('LESSON_EXAMPLES', game);
+  const suits = TYPES.flatMap(type => INST.strong.lawsuitCostRange.map(cost => Math.round(cost * mult(type, 'strong').lawsuitCost)));
+  quotesOnly(lessons.wrongRegime.body, [percent('none'), percent('basic'), percent('strict'), QA.basic.cost, extra], 'Basic QA lesson');
+  quotesOnly(lessons.overInsurance.body, [extra, Math.round(extra / avoided)], 'Over-insurance lesson');
+  quotesOnly(lessons.luckyBinary.body, [Math.min(...suits), Math.max(...suits)], 'Missed-lawsuit lesson');
+  const { cls } = season('weak', [...same10('basic', 'guild').slice(3), ...same10('strict', 'guild').slice(7)], 'minimizer');
+  const stated = game.fillLesson('statedVsRevealed', cls);
+  ok(stated.includes(TYPE_NAMES.minimizer) && stated.includes(TYPE_NAMES.builder), 'A minimizer who mostly chose Basic QA is told of both types');
+  for (const key of Object.keys(lessons)) {
+    ok(examples[key] && !/[{}]|undefined/.test(game.fillLesson(key, cls)), key + ' lesson fills its blanks and has a real-world example');
+  }
 }
 
 for (const note of inert) console.log('Note: ' + note);

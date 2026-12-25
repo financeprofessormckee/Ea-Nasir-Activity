@@ -1041,8 +1041,10 @@ function renderOutcomeScreen(rec) {
   setText('rep-before', rec.repBefore);
   setText('rep-after',  rec.repAfter);
 
+  // Reputation stops at 0 and 100, so show the change between the two numbers beside it.
+  const repDelta = rec.repAfter - rec.repBefore;
   const deltaEl = document.getElementById('rep-delta');
-  deltaEl.textContent = (rec.repChange >= 0 ? '(+' : '(') + rec.repChange + ')';
+  deltaEl.textContent = (repDelta >= 0 ? '(+' : '(') + repDelta + ')';
   deltaEl.className   = 'rep-delta ' + (rec.repChange >= 0 ? 'positive' : 'negative');
 
   const repBar    = document.getElementById('rep-bar');
