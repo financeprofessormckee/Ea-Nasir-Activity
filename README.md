@@ -51,7 +51,9 @@ Ready to test your skills in the copper trade?
 ### Model tests
 
 Run `node tests/model-tests.cjs` from the repository root to check shipment
-balances, reputation thresholds and strategy comparisons in both markets.
+balances, reputation thresholds and strategy comparisons in both markets. It also
+plays seasons through the page's own buttons to check the order and result screens,
+the Final Ledger and saved games.
 
 ### Accessibility
 
