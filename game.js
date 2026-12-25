@@ -220,9 +220,9 @@ const FLAVOR_TEXTS = {
       { type: 'guild',   text: "A union purchasing co-op places an order on behalf of forty member shops. Their newsletter goes out every quarter and names names." },
       { type: 'palace',  text: "A green-energy installer wants components for a flagship municipal solar project. The ribbon-cutting will have the mayor and the local press in attendance." },
       { type: 'guild',   text: "A streaming-platform set designer needs units as on-camera props for a hit production. Whatever ships will be visible to millions of viewers." },
-      { type: 'guild',   text: "A private-equity-owned roll-up of regional service shops places a centralized purchase. Procurement just consolidated; one contract now decides who supplies all 18 locations." },
-      { type: 'guild',   text: "A B-corp specialty retailer wants units for their flagship store. Their customers post unboxing videos; their buyers screenshot defects to their group chat." },
-      { type: 'foreign', text: "An overseas importer places a single spot order through a freight broker. They have never bought from you before and have no plans to again." },
+      { type: 'guild',   text: "A private-equity-owned roll-up of regional service shops places a centralized purchase. Procurement was just consolidated, and one contract now decides who supplies all 18 locations." },
+      { type: 'guild',   text: "A B-corp specialty retailer wants units for their flagship store. Their customers post unboxing videos, and their buyers screenshot defects to their group chat." },
+      { type: 'foreign', text: "An overseas importer places a single spot order through a freight broker. They have never bought from you before, and you doubt they plan to do so again." },
       { type: 'foreign', text: "A liquidation buyer wants whatever you can ship this week for a one-time clearance event. No reorder, no references, no follow-up." },
     ],
     finale: [
@@ -626,12 +626,12 @@ const LEGAL_NOUN = {
 };
 
 const TIER_CHANGE = {
-  'medium>low':  'Your reputation is now below 40. From the next round, revenue is cut and each defect costs more reputation.',
-  'high>low':    'Your reputation is now below 40. From the next round, revenue is cut and each defect costs more reputation.',
-  'low>medium':  'Your reputation is back to 40 or more, so full revenue returns next round.',
-  'high>medium': 'Your reputation is now 80 or below. Defects will cost more reputation points and are more likely to bring an additional penalty.',
-  'medium>high': 'Your reputation is now above 80. Defects cost fewer reputation points and are less likely to bring an additional penalty.',
-  'low>high':    'Your reputation is now above 80. Defects cost fewer reputation points and are less likely to bring an additional penalty.',
+  'medium>low':  'Your reputation is now below 40. Revenue is cut, defects cost more reputation, and fines or lawsuits are more likely.',
+  'high>low':    'Your reputation is now below 40. Revenue is cut, defects cost more reputation, and fines or lawsuits are more likely.',
+  'low>medium':  'Your reputation is back to 40 or more, so low-reputation penalties no longer apply.',
+  'high>medium': 'Your reputation is now 80 or below. Defects will cost more reputation points and are more likely to result in fines or lawsuits.',
+  'medium>high': 'Your reputation is now above 80. Defects cost fewer reputation points and are less likely to result in fines or lawsuits.',
+  'low>high':    'Your reputation is now above 80. Defects cost fewer reputation points and are less likely to result in fines or lawsuits.',
 };
 
 function repDropReasons(rec, tierBefore) {
@@ -639,8 +639,8 @@ function repDropReasons(rec, tierBefore) {
   const reasons = [];
   reasons.push(weak ? 'word of bad copper travels fast in the bazaar'
                     : 'drops are smaller in this market, because courts do most of the punishing');
-  if (rec.buyerType === 'temple')  reasons.push('this buyer keeps records, so the drop is larger than usual');
-  if (rec.buyerType === 'guild')   reasons.push('this buyer compares notes with others');
+  if (rec.buyerType === 'temple')  reasons.push('this buyer keeps records, so the drop is even larger');
+  if (rec.buyerType === 'guild')   reasons.push('especially since this buyer compares notes with others');
   if (rec.buyerType === 'foreign') reasons.push('this buyer is leaving, so few people will hear of it');
   if (tierBefore === 'low')  reasons.push('drops are largest below 40');
   if (tierBefore === 'high') reasons.push('a reputation above 80 softens the blow');
@@ -685,7 +685,7 @@ function buildWhyLines(rec) {
     lines.push(`Reputation fell ${-delta} points: ${repDropReasons(rec, tierBefore).join('; ')}.`);
   } else {
     const note = rec.buyerType === 'foreign' ? ', less than usual because few people will hear about this buyer'
-               : rec.buyerType === 'guild'   ? ', more than usual because this buyer talks'
+               : rec.buyerType === 'guild'   ? ', a larger gain because this buyer is unusually connected'
                : '';
     lines.push(`Reputation rose ${delta} points for a clean delivery${note}.`);
   }
@@ -808,18 +808,18 @@ const LESSON_LIBRARY = {
   },
   luckyWeak: {
     title: 'You got lucky in a regime that punishes the unlucky',
-    body:  'You skipped QA in a market that relies heavily on reputation and avoided a collapse this time. A streak of bad shipments can cost you enough reputation to lower what buyers will pay. One season can miss that risk entirely.',
+    body:  'You skipped QA in a market that relies heavily on reputation and avoided a collapse this time. A streak of bad shipments could have cost you enough reputation to make QA a net gain. In a longer game, luck eventually runs out.',
   },
   reputationAsCapital: {
     title: 'Reputation as productive capital',
-    body:  'Under weak institutions, QA spending is not just insurance — it is investment in a productive asset. Your high-reputation revenue stayed at full strength, and that flow of payments is what the QA cost was buying. Treat reputation as a balance-sheet item, not a vibe.',
+    body:  'Under weak institutions, QA spending is an investment as well as insurance. Inspection keeps your reputation high, which keeps buyers paying full price and makes each defect cost fewer points. That stream of full payments is part of what the QA cost buys.',
   },
   overInsurance: {
     title: 'Over-insurance under formal contracts',
     body:  'Strict QA in a strong-institution market usually costs more than it saves. The step up from Basic costs 15 silver per round and avoids about one defect every seven rounds, so each defect it prevents costs about 100 silver of inspection. A defect here costs less than that on average, even counting the chance of a lawsuit. In the strategy comparison, Basic QA every round is the best fixed choice on average.',
   },
   luckyBinary: {
-    title: 'You drew the lucky side of a binary risk',
+    title: 'The rare, costly lawsuit missed you this time',
     body:  'Lawsuits in this market are rare but large. With No QA every round, close to half of seasons bring at least one, and each costs 150 to 300 silver, as much as one to three good rounds earn. Judge the strategy by its average over many seasons, not by this one.',
   },
   formalLiability: {
@@ -831,19 +831,19 @@ const LESSON_LIBRARY = {
     body:  'You raised your QA after a defect. In this game the defect rate for each QA level is fixed and known, so the defect told you nothing new about the odds. It did change your position: a lower reputation makes the next defect cost more, which can justify more inspection. In real markets the true defect rate is unknown, and a defective shipment is also evidence that the risk is higher than you assumed. A careful seller then updates two things: the QA level going forward and the estimate of the defect rate itself.',
   },
   staticStrategy: {
-    title: 'A strategy without state-dependence',
+    title: 'A fixed strategy no matter what happened',
     body:  'You played one rule for ten rounds: your QA never changed after defects, penalties or reputation moves. That works if the rule suits the market and costs you if it does not. The comparison table above shows how each fixed rule did with your rolls.',
   },
   counterpartyAware: {
     title: 'Pricing the counterparty',
-    body:  'You inspected harder for {guarded} buyers than for {oneOff} ones. That is the repeated-game logic applied buyer by buyer: reputation only disciplines a seller with counterparties who will come back, keep records, or talk. A buyer who disappears after one order cannot punish you much, while one who can penalize you or never forgets deserves your best work. In long simulations, tailoring QA to the buyer earns at least as much as the best single rule, with steadier profits.',
+    body:  'You inspected harder for {guarded} buyers than for {oneOff} ones. That is the repeated-game logic applied buyer by buyer: reputation only disciplines a seller with counterparties who will come back, keep records, or talk. A buyer who disappears after one order cannot punish you much, while one who can penalize you or never forgets can demand your best work. In long simulations, tailoring QA to the buyer earns at least as much as the best single rule, with steadier profits.',
   },
   statedVsRevealed: {
     title: 'Stated vs. revealed preferences',
     body:  'You called yourself a {stated}, but your choices look more like a {revealed} player. The gap between what people say they value and what they actually choose under stakes is one of the oldest results in behavioral economics. The choices, not the labels, are the data.',
   },
   internalized: {
-    title: 'You internalized the regime\'s incentives',
+    title: 'You internalized the setting\'s incentives',
     body:  'The QA level you used most is the one with the best average result in {institution}. Whether you finished ahead or behind this time was luck on top of a sound choice. Over many seasons, the same strategy beats the other fixed rules on average.',
   },
   wrongRegime: {
@@ -858,14 +858,14 @@ const LESSON_EXAMPLES = {
   luckyWeak:           'Peanut Corporation of America shipped peanut products after positive salmonella tests for years. A 2008–09 outbreak was traced to its plant, the company went bankrupt in 2009, and its owner was later sentenced to 28 years in prison.',
   reputationAsCapital: 'In 1982 Johnson & Johnson recalled about 31 million bottles of Tylenol after poisonings it did not cause, at a cost of about $100 million. Tylenol regained most of its market share within a year.',
   overInsurance:       'Extended warranties on electronics are a familiar case: buyers pay for repair coverage that the maker\'s warranty, and often their credit card, already partly provide.',
-  luckyBinary:         'BP drilled for years without a disaster before the Deepwater Horizon spill in 2010. The spill\'s costs to BP passed $60 billion.',
+  luckyBinary:         'BP drilled for years without a disaster before the Deepwater Horizon spill in 2010. The spill\'s costs to BP were over $60 billion.',
   formalLiability:     'Volkswagen\'s 2015 diesel emissions scandal cost it more than $30 billion in fines, settlements and vehicle buybacks.',
   bayesian:            'Toyota\'s production system lets any worker stop the line on spotting a defect, so one bad part triggers an immediate look at the process that made it.',
   staticStrategy:      'Kodak built the first digital camera in 1975 but kept its film-first strategy for decades. It filed for bankruptcy in 2012.',
   counterpartyAware:   'Suppliers to aircraft and medical-device makers work under stricter quality standards (AS9100 and ISO 13485) than suppliers selling commodity parts to one-time buyers.',
   statedVsRevealed:    'Shoppers often tell surveyors they will pay more for sustainable products, but sales data show far fewer do. Marketers call this the say-do gap.',
-  internalized:        'Insurers price a policy on expected losses across thousands of customers. One policyholder\'s claim, or lack of one, does not change whether the price was right.',
-  wrongRegime:         'Quality managers call this the cost of quality: prevention spending pays only until the next dollar of it costs more than the failures it prevents.',
+  internalized:        'When the National Weather Service forecasts a 30% chance of rain, the forecast is right if rain falls on about 3 of every 10 days given that forecast. One dry day does not prove it wrong, and one wet day does not prove it right.',
+  wrongRegime:         'In a 2009 study across eight hospitals, a two-minute, 19-item surgical safety checklist cut deaths after major operations from 1.5% to 0.8% and complications from 11% to 7%. A cheap, routine check captured large gains without costly new equipment.',
 };
 
 // Every lesson that fits this game, most specific first. The first is the
@@ -918,7 +918,7 @@ function fillLesson(key, cls) {
     .replace('{institution}', cfg.name)
     .replace('{guarded}',     buyerInfo('palace').label + ' and ' + buyerInfo('temple').label)
     .replace('{oneOff}',      buyerInfo('foreign').label)
-    .replace('{dominant}',    cls.dominant === 'mixed' ? 'a mixed strategy' : QA_OPTIONS[cls.dominant].label);
+    .replace('{dominant}',    cls.dominant === 'mixed' ? 'a mix of QA levels' : QA_OPTIONS[cls.dominant].label);
 }
 
 // A sentence or two built from this game's own events.
@@ -1130,7 +1130,7 @@ function renderDebriefScreen() {
   document.getElementById('db-volatility').innerHTML =
     `<p>Round profits ranged from <strong>${minP}</strong> to <strong>${maxP}</strong> ◆ ` +
     `(standard deviation <strong>${Math.round(stdDev)}</strong>), which is <strong>${volDesc} volatility</strong>.</p>` +
-    `<p>${ { low:      'A flat profile means your downside was contained, but you may have left expected value on the table by over-insuring.',
+    `<p>${ { low:      'Low volatility means your downside was contained, but you may have left expected value on the table by over-insuring.',
              moderate: 'You had some good rounds and some bad ones, which is typical of a strategy that takes measured risks.',
              high:     'Large swings mean a single bad round can undo several good ones.' }[volDesc] }</p>`;
 
@@ -1271,7 +1271,7 @@ function buildSummaryText() {
   const revealedStrategy = STRATEGY_LABEL[cls.dominant] || 'Mixed strategy';
 
   const lines = [
-    'EA-NASIR SIMULATION RUN',
+    'CUNEIFORM CAPITALISM SIMULATION RUN',
     'Market: ' + cfg.name,
   ];
   if (state.personalityType) {
