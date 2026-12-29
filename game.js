@@ -223,7 +223,7 @@ const FLAVOR_TEXTS = {
       { type: 'guild',   text: "A private-equity-owned roll-up of regional service shops places a centralized purchase. Procurement was just consolidated, and one contract now decides who supplies all 18 locations." },
       { type: 'guild',   text: "A B-corp specialty retailer wants units for their flagship store. Their customers post unboxing videos, and their buyers screenshot defects to their group chat." },
       { type: 'foreign', text: "An overseas importer places a single spot order through a freight broker. They have never bought from you before, and you doubt they plan to do so again." },
-      { type: 'foreign', text: "A liquidation buyer wants whatever you can ship this week for a one-time clearance event. No reorder, no references, no follow-up." },
+      { type: 'foreign', text: "A liquidation buyer wants whatever you can ship this week for a one-time clearance event. Because the sale is a one-time clearance, they are unlikely to reorder, give references, or follow up." },
     ],
     finale: [
       { type: 'guild',   text: "A major enterprise account places their end-of-fiscal-year renewal. They will remember how this partnership closes out the year." },
@@ -840,7 +840,7 @@ const LESSON_LIBRARY = {
   },
   statedVsRevealed: {
     title: 'Stated vs. revealed preferences',
-    body:  'You called yourself a {stated}, but your choices look more like a {revealed} player. The gap between what people say they value and what they actually choose under stakes is one of the oldest results in behavioral economics. The choices, not the labels, are the data.',
+    body:  'You called yourself a {stated}, but your choices look more like a {revealed} player. Economists call this the gap between stated and revealed preference. What people say they value often differs from what they choose when money is at stake, so economists generally treat the choices as the better evidence.',
   },
   internalized: {
     title: 'You internalized the setting\'s incentives',
@@ -861,7 +861,7 @@ const LESSON_EXAMPLES = {
   luckyBinary:         'BP drilled for years without a disaster before the Deepwater Horizon spill in 2010. The spill\'s costs to BP were over $60 billion.',
   formalLiability:     'Volkswagen\'s 2015 diesel emissions scandal cost it more than $30 billion in fines, settlements and vehicle buybacks.',
   bayesian:            'Toyota\'s production system lets any worker stop the line on spotting a defect, so one bad part triggers an immediate look at the process that made it.',
-  staticStrategy:      'Kodak built the first digital camera in 1975 but kept its film-first strategy for decades. It filed for bankruptcy in 2012.',
+  staticStrategy:      'For years Takata received reports that its airbag inflators were rupturing, but it kept using the ammonium nitrate propellant inside them, which other makers avoided because it breaks down over time. The recall that followed, the largest in U.S. auto history, covered about 67 million inflators, and Takata filed for bankruptcy in 2017.',
   counterpartyAware:   'Suppliers to aircraft and medical-device makers work under stricter quality standards (AS9100 and ISO 13485) than suppliers selling commodity parts to one-time buyers.',
   statedVsRevealed:    'Shoppers often tell surveyors they will pay more for sustainable products, but sales data show far fewer do. Marketers call this the say-do gap.',
   internalized:        'When the National Weather Service forecasts a 30% chance of rain, the forecast is right if rain falls on about 3 of every 10 days given that forecast. One dry day does not prove it wrong, and one wet day does not prove it right.',
@@ -956,7 +956,7 @@ function renderRoundScreen() {
   const m = buyerMult(buyer.type);
   const [lowRefund, highRefund] = cfg.refundRange.map(amount => scaledCharge(amount, m.refund));
   const odds = formatPct(penaltyChance(cfg, m, repTier));
-  setText('buyer-refund', `The buyer takes a refund of ${lowRefund} to ${highRefund} silver.`);
+  setText('buyer-refund', `The buyer takes a refund of ${lowRefund} to ${highRefund} silver, depending on how bad the shipment is.`);
   setText('buyer-penalty', `There is a ${odds} chance of ${LEGAL_NOUN[info.legalLabel]}.`);
   setText('flavor-text', buyer.text);
   setText('buyer-icon',  info.icon);
@@ -1225,7 +1225,7 @@ function renderStrategyComparison(c) {
           `A roll that sinks No QA can still pass Basic or Strict QA, so stricter rows show fewer defects. ` +
           `Fewer defects mean fewer refunds and a higher reputation, but each round also pays that row's QA cost. ` +
           `Final silver is the silver you started with plus revenue, less QA costs, refunds, and any additional penalties.</p>` +
-          `<p class="table-note"><strong>Best in this run</strong> marks the row that finishes with the most silver using your rolls. ` +
+          `<p class="table-note"><strong>Best in this run</strong> marks the row that finishes with the most silver using the same rolls for defects that you had. ` +
           `<strong>Best fixed choice on average</strong> marks the QA level that earns the most on average in this market when used every round across many seasons.</p>`;
   el.innerHTML = html;
 }
@@ -1242,7 +1242,7 @@ function renderSkillVsLuck(expected) {
   el.innerHTML =
     `<p>Average final silver with fresh rolls (expected value) is <strong id="db-expected-silver">${expected}</strong>. ` +
     `You finished with <strong>${state.silver} silver</strong>. ${frame}</p>` +
-    `<p>This average keeps your buyers and the order of your QA choices the same. It also repeats any QA changes you made after a defect, even in replays where that defect never occurs.</p>` +
+    `<p>This average keeps your buyers and the order of your QA choices the same. That includes any QA changes you made in response to a defect, even in replays where the defect never occurs, so the average is not necessarily an exact comparison.</p>` +
     `<p>Your choices would produce about <strong>${expDefectsText}</strong> defective shipments in ${TOTAL_ROUNDS} rounds on average. ` +
     `You had <strong>${state.defectiveShipments}</strong>.</p>`;
 }
