@@ -760,9 +760,9 @@ equal(whatIfTable(ledger), [
 // silver, 209 more than this season. These choices average 2 x 0.40 + 2 x 0.20 + 6 x 0.05 = 1.5
 // defects in 10 rounds, and this season had 3.
 equal(figures(ledger, 'db-skill-luck'), '909 700 209 1.5 10 3', 'Skill vs. luck');
-// (2 x 0 + 2 x 1 + 6 x 2) / 10 = 1.4 on the caution index, from 2 No QA, 2 Basic and 6 Strict.
+// The review lists 2 No QA, 2 Basic and 6 Strict. It leaves out the caution index, which only picks the lessons.
 const revealed = numbers(ledger.text('db-revealed'));
-equal([revealed[0], ...revealed.slice(-3)], [1.4, 2, 2, 6], 'Caution index and QA mix');
+equal(revealed.slice(-3), [2, 2, 6], 'QA mix');
 const TYPE_NAMES = vm.runInContext('PERSONALITY_LABELS', game);
 const typesNamed = page => page.text('db-personality').match(new RegExp(Object.values(TYPE_NAMES).join('|'), 'g'));
 equal(typesNamed(ledger), [TYPE_NAMES.maximizer, TYPE_NAMES.minimizer], 'A stated maximizer who played as a minimizer');

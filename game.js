@@ -1184,9 +1184,7 @@ function renderRevealedStrategy(cls) {
               : cls.isStatic ? 'static (same choice every round)'
               : 'varied (no clear adaptive pattern)';
   el.innerHTML =
-    `<p>You played a <strong>${dominantLabel.toLowerCase()}</strong>, ${adapt} strategy. ` +
-    `Caution index: <strong>${cls.cautionIndex.toFixed(2)}</strong> on a 0–2 scale ` +
-    `(0 = always No QA, 2 = always Strict QA).</p>` +
+    `<p>You played a <strong>${dominantLabel.toLowerCase()}</strong>, ${adapt} strategy.</p>` +
     `<p>QA mix: ${cls.counts.none} No QA · ${cls.counts.basic} Basic · ${cls.counts.strict} Strict.</p>`;
 }
 
