@@ -246,7 +246,8 @@ const PERSONALITY_LABELS = {
 function trackEvent(path, title) {
   try {
     if (window.goatcounter && typeof window.goatcounter.count === 'function') {
-      window.goatcounter.count({ path, title, event: true });
+      // Every activity shares one GoatCounter site, so name this one.
+      window.goatcounter.count({ path: 'ea-nasir/' + path, title, event: true });
     }
   } catch (e) {
     /* analytics must never break the game */
